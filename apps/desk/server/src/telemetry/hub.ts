@@ -300,7 +300,7 @@ export class TelemetryHub {
       this.adapterCache.set('moviepilot', await pingUrl(`${moviepilotUrl}/`));
       return;
     }
-    const headers = { 'X-API-KEY': moviepilotToken, Authorization: `Bearer ${moviepilotToken}` };
+    const headers = { 'X-API-KEY': moviepilotToken };
     const qs = `?apikey=${encodeURIComponent(moviepilotToken)}`;
     const [subRes, statRes] = await Promise.all([
       fetchJson(`${moviepilotUrl}/api/v1/subscribe/${qs}`, { headers }),
