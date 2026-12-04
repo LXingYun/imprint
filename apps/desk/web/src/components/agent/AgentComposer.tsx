@@ -43,7 +43,7 @@ const LOCAL_SHORTCUT_ITEMS: SlashCompletionItem[] = [
   {
     text: '/manage',
     display: '/manage',
-    meta: '管理 56 项技能、Agent 插件与工具集开关',
+    meta: '前往扩展中心管理技能、插件、工具集与 MCP',
     kind: 'local',
   },
   {
