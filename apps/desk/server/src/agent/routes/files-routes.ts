@@ -38,30 +38,10 @@ function toResponseBody(body: HermesRawResult['body']): BodyInit {
 }
 
 async function rawBodyToText(body: HermesRawResult['body']): Promise<string> {
-  if (body instanceof ArrayBuffer) {
+  if (body instanceof ArrayBuffer || body instanceof Uint8Array) {
     return new TextDecoder().decode(body);
   }
-  if (body instanceof Uint8Array) {
-    return new TextDecoder().decode(body);
-  }
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(merged);
+  return new Response(body).text();
 }
 
 function buildFallbackDisposition(filePath: string): string {
@@ -176,7 +156,7 @@ export function registerFilesRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps)
     const res = await deps.hermesRawProxy(
       deps.config,
       `/api/files/download?path=${encodeURIComponent(rawPath)}`,
-      { method: 'GET', timeoutMs: 60_000 }
+      { method: 'GET', timeoutMs: 60_000, stream: true }
     );
 
     const headers = new Headers();

@@ -91,6 +91,16 @@ export interface MoaConfig extends MoaPresetConfig {
   privacy_filter: string;
 }
 
+export type MoaPresetUpdatePayload = Partial<Omit<MoaPresetConfig, 'aggregator'>> & {
+  aggregator?: { provider: string; model: string; reasoning_effort?: string | null } | null;
+};
+
+export interface MoaUpdatePayload extends MoaPresetUpdatePayload {
+  default_preset?: string;
+  active_preset?: string;
+  presets?: Record<string, MoaPresetUpdatePayload>;
+}
+
 export interface AuxiliaryAndMoaSnapshot {
   main: { provider: string; model: string };
   tasks: AuxiliaryTaskItem[];
@@ -290,7 +300,7 @@ export const settingsApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  updateMoaConfig: (payload: Partial<MoaConfig>) =>
+  updateMoaConfig: (payload: MoaUpdatePayload) =>
     jsonFetch<{ ok: boolean } & MoaConfig>('/api/agent/model/moa', {
       method: 'PUT',
       body: JSON.stringify(payload),

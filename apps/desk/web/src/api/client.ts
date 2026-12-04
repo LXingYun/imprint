@@ -1,7 +1,5 @@
 import type {
-  AgentExtensionsSnapshot,
   AgentModelSnapshot,
-  AgentSkillItem,
   AgentWorkspacesSnapshot,
   BootstrapResponse,
   HermesMessageRecord,
@@ -13,6 +11,15 @@ import type {
   SiteSettings,
   TelemetryResponse,
 } from '../types';
+
+export interface SetAgentDefaultModelResult {
+  ok?: boolean;
+  confirm_required?: boolean;
+  message?: string;
+  warning?: string;
+  error?: string;
+  detail?: string;
+}
 
 export async function jsonFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
@@ -135,7 +142,7 @@ export const api = {
 
   getAgentModel: () => jsonFetch<AgentModelSnapshot>('/api/agent/model'),
   setAgentDefaultModel: (payload: { model: string; provider?: string; reasoningEffort?: ReasoningEffort }) =>
-    jsonFetch<unknown>('/api/agent/model/default', {
+    jsonFetch<SetAgentDefaultModelResult>('/api/agent/model/default', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -143,29 +150,5 @@ export const api = {
     jsonFetch<unknown>('/api/agent/context-config', {
       method: 'PUT',
       body: JSON.stringify(payload),
-    }),
-
-  listAgentSkills: () => jsonFetch<{ skills: AgentSkillItem[] }>('/api/agent/skills'),
-  toggleAgentSkill: (name: string, enabled: boolean) =>
-    jsonFetch<unknown>('/api/agent/skills/toggle', {
-      method: 'PUT',
-      body: JSON.stringify({ name, enabled }),
-    }),
-
-  getAgentExtensions: () => jsonFetch<AgentExtensionsSnapshot>('/api/agent/extensions'),
-  toggleAgentPlugin: (name: string, enabled: boolean) =>
-    jsonFetch<unknown>(`/api/agent/plugins/${encodeURIComponent(name)}/toggle`, {
-      method: 'POST',
-      body: JSON.stringify({ enabled }),
-    }),
-  toggleAgentToolset: (name: string, enabled: boolean) =>
-    jsonFetch<unknown>(`/api/agent/toolsets/${encodeURIComponent(name)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ enabled }),
-    }),
-  toggleAgentMcp: (name: string, enabled: boolean) =>
-    jsonFetch<unknown>(`/api/agent/mcp/${encodeURIComponent(name)}/enabled`, {
-      method: 'PUT',
-      body: JSON.stringify({ enabled }),
     }),
 };

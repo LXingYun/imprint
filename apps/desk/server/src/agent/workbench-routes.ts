@@ -7,7 +7,12 @@ import {
   type HermesRestProxyFn,
   type HermesRestResult,
 } from './hermes-proxy.js';
-import { isAllowedActionName } from './workbench-sanitizers.js';
+import {
+  isAllowedActionName,
+  redactSecretText,
+  sanitizeActionStatusPayload,
+  stripHostPaths,
+} from './workbench-sanitizers.js';
 import { registerMemoryRoutes } from './routes/memory-routes.js';
 import { registerCronRoutes } from './routes/cron-routes.js';
 import { registerExtensionsRoutes } from './routes/extensions-routes.js';
@@ -120,7 +125,9 @@ export async function pollHermesAction(
     const running = Boolean(obj.running);
     const exitCode = typeof obj.exit_code === 'number' ? obj.exit_code : null;
     const pid = typeof obj.pid === 'number' ? obj.pid : null;
-    const outLines = Array.isArray(obj.lines) ? obj.lines.map((line) => String(line)) : [];
+    const outLines = Array.isArray(obj.lines)
+      ? obj.lines.map((line) => stripHostPaths(redactSecretText(String(line ?? ''))))
+      : [];
 
     lastSnapshot = {
       ok: running ? true : exitCode === 0 || exitCode === null,
@@ -160,7 +167,20 @@ export function registerAgentWorkbenchRoutes(app: WorkbenchApp, deps: WorkbenchR
       `/api/actions/${encodeURIComponent(name)}/status?lines=${lines}`,
       { method: 'GET' }
     );
-    return forwardHermesJson(c, res);
+    if (res.status >= 200 && res.status < 300) {
+      const parsed = safeJsonParse(res.body);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return c.json({ error: 'UPSTREAM_INVALID_JSON' }, 502);
+      }
+      return c.json(sanitizeActionStatusPayload(parsed), res.status as never);
+    }
+    const errParsed = safeJsonParse(res.body);
+    if (errParsed && typeof errParsed === 'object' && !Array.isArray(errParsed)) {
+      return c.json(sanitizeActionStatusPayload(errParsed), res.status as never);
+    }
+    return c.body(stripHostPaths(redactSecretText(res.body)), res.status as never, {
+      'Content-Type': res.contentType,
+    });
   });
 
   registerMemoryRoutes(app, deps);

@@ -300,6 +300,7 @@ const ObserveWorkspace: FC<WorkbenchWorkspaceProps> = ({
   >({});
   const [diagError, setDiagError] = useState<string | null>(null);
   const [pollingDiagAction, setPollingDiagAction] = useState<ObserveDiagAction | null>(null);
+  const diagPollInFlightRef = useRef(false);
   const [showRawDiag, setShowRawDiag] = useState(false);
 
   const [hooksData, setHooksData] = useState<ObserveHooksResponse | null>(null);
@@ -324,6 +325,7 @@ const ObserveWorkspace: FC<WorkbenchWorkspaceProps> = ({
   const [pruning, setPruning] = useState(false);
   const [pruneResult, setPruneResult] = useState<ObserveOpsActionResult | null>(null);
   const [pollingPrune, setPollingPrune] = useState(false);
+  const prunePollInFlightRef = useRef(false);
 
   const loadHooks = useCallback(async () => {
     setHooksLoading(true);
@@ -382,24 +384,34 @@ const ObserveWorkspace: FC<WorkbenchWorkspaceProps> = ({
   useEffect(() => {
     if (!pollingDiagAction) return;
     let cancelled = false;
+    diagPollInFlightRef.current = false;
     const action = pollingDiagAction;
     const timer = window.setInterval(async () => {
+      if (diagPollInFlightRef.current) return;
+      diagPollInFlightRef.current = true;
       try {
         const res = await observeApi.pollActionStatus(action, 500);
         if (cancelled) return;
+        setDiagError(null);
         setDiagResults((prev) => ({ ...prev, [action]: res }));
         if (!res.running) {
           setPollingDiagAction(null);
           onToast(`${DIAG_META[action].label}已完成`);
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : '轮询状态失败';
+          setDiagError(`${DIAG_META[action].label}轮询失败：${msg}`);
           setPollingDiagAction(null);
+          onToast(`${DIAG_META[action].label}轮询失败：${msg}`);
         }
+      } finally {
+        diagPollInFlightRef.current = false;
       }
     }, 2000);
     return () => {
       cancelled = true;
+      diagPollInFlightRef.current = false;
       window.clearInterval(timer);
     };
   }, [pollingDiagAction, onToast]);
@@ -408,10 +420,14 @@ const ObserveWorkspace: FC<WorkbenchWorkspaceProps> = ({
   useEffect(() => {
     if (!pollingPrune) return;
     let cancelled = false;
+    prunePollInFlightRef.current = false;
     const timer = window.setInterval(async () => {
+      if (prunePollInFlightRef.current) return;
+      prunePollInFlightRef.current = true;
       try {
         const res = await observeApi.pollActionStatus('checkpoints-prune', 500);
         if (cancelled) return;
+        setCheckpointsError(null);
         setPruneResult(res);
         if (!res.running) {
           setPollingPrune(false);
@@ -419,15 +435,21 @@ const ObserveWorkspace: FC<WorkbenchWorkspaceProps> = ({
           onToast('Checkpoints 快照清理已完成');
           void loadCheckpoints();
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : '轮询清理状态失败';
+          setCheckpointsError(`Checkpoints 清理轮询失败：${msg}`);
           setPollingPrune(false);
           setPruning(false);
+          onToast(`Checkpoints 清理轮询失败：${msg}`);
         }
+      } finally {
+        prunePollInFlightRef.current = false;
       }
     }, 2000);
     return () => {
       cancelled = true;
+      prunePollInFlightRef.current = false;
       window.clearInterval(timer);
     };
   }, [pollingPrune, loadCheckpoints, onToast]);

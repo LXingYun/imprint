@@ -280,6 +280,7 @@ export function registerObserveRoutes(app: WorkbenchApp, deps: WorkbenchRouteDep
       {
         method: 'POST',
         body: JSON.stringify(forwardBody),
+        contentType: 'application/json',
       }
     );
     return forwardHermesJson(c, res);
@@ -315,6 +316,7 @@ export function registerObserveRoutes(app: WorkbenchApp, deps: WorkbenchRouteDep
           event: parsed.data.event,
           command: parsed.data.command,
         }),
+        contentType: 'application/json',
       }
     );
     return forwardHermesJson(c, res);

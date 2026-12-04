@@ -14,6 +14,9 @@ import {
   type MessagingPlatformsSnapshot,
   type MoaConfig,
   type MoaModelSlot,
+  type MoaPresetConfig,
+  type MoaPresetUpdatePayload,
+  type MoaUpdatePayload,
   type PairingSnapshot,
   type PlatformTestResult,
   type WebhooksSnapshot,
@@ -233,6 +236,85 @@ function platformStateLabel(state: string, enabled: boolean): string {
 
 interface ModelsEndpointsPanelProps {
   onToast: (msg: string) => void;
+  qqbotGuardOpen: boolean;
+}
+
+function isAuthFailureMessage(message?: string): boolean {
+  if (!message) return false;
+  return /\b(401|403)\b|unauthoriz|forbidden|invalid.?api.?key|missing.?api.?key|authentication|auth.?required/i.test(
+    message
+  );
+}
+
+function isAuthFailureError(err: unknown): boolean {
+  if (err && typeof err === 'object') {
+    const status = (err as { status?: number }).status;
+    if (status === 401 || status === 403) return true;
+  }
+  return isAuthFailureMessage(err instanceof Error ? err.message : String(err ?? ''));
+}
+
+function normalizeMoaPresetPayload(
+  preset: Pick<
+    MoaPresetConfig,
+    | 'enabled'
+    | 'reference_models'
+    | 'aggregator'
+    | 'reference_temperature'
+    | 'aggregator_temperature'
+    | 'reference_timeout'
+    | 'degraded_reference_policy'
+    | 'fanout'
+  >,
+  strictAggregator: boolean
+): { ok: true; payload: MoaPresetUpdatePayload } | { ok: false; message: string } {
+  const cleanRefs: MoaModelSlot[] = (preset.reference_models || [])
+    .map((slot) => {
+      const provider = (slot.provider || '').trim();
+      const model = (slot.model || '').trim();
+      const reasoning = typeof slot.reasoning_effort === 'string' ? slot.reasoning_effort.trim() : '';
+      return {
+        provider,
+        model,
+        ...(reasoning ? { reasoning_effort: reasoning } : {}),
+        enabled: slot.enabled !== false,
+      };
+    })
+    .filter((slot) => slot.provider.length > 0 && slot.model.length > 0);
+
+  const aggProvider = (preset.aggregator?.provider || '').trim();
+  const aggModel = (preset.aggregator?.model || '').trim();
+  const aggReasoning =
+    typeof preset.aggregator?.reasoning_effort === 'string'
+      ? preset.aggregator.reasoning_effort.trim()
+      : '';
+
+  let aggregator: MoaPresetUpdatePayload['aggregator'] = undefined;
+  if (aggProvider && aggModel) {
+    aggregator = {
+      provider: aggProvider,
+      model: aggModel,
+      ...(aggReasoning ? { reasoning_effort: aggReasoning } : {}),
+    };
+  } else if ((aggProvider || aggModel) && strictAggregator) {
+    return {
+      ok: false,
+      message: '聚合模型需同时填写 Provider 与 Model，或全部留空以使用默认聚合器',
+    };
+  }
+
+  const payload: MoaPresetUpdatePayload = {
+    enabled: preset.enabled,
+    reference_models: cleanRefs,
+    ...(aggregator !== undefined ? { aggregator } : {}),
+    reference_temperature: preset.reference_temperature,
+    aggregator_temperature: preset.aggregator_temperature,
+    reference_timeout: preset.reference_timeout,
+    degraded_reference_policy:
+      preset.degraded_reference_policy === 'silent' ? 'silent' : 'loud',
+    fanout: (preset.fanout || '').trim() || 'user_turn',
+  };
+  return { ok: true, payload };
 }
 
 interface EndpointFormState {
@@ -261,7 +343,7 @@ const EMPTY_ENDPOINT_FORM: EndpointFormState = {
   editingExisting: false,
 };
 
-const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
+const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast, qqbotGuardOpen }) => {
   const [loading, setLoading] = useState(true);
   const [modelSnap, setModelSnap] = useState<AgentModelSnapshot | null>(null);
   const [endpoints, setEndpoints] = useState<CustomEndpointItem[]>([]);
@@ -273,6 +355,10 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
   const [defaultProvider, setDefaultProvider] = useState('custom');
   const [defaultReasoning, setDefaultReasoning] = useState<ReasoningEffort>('medium');
   const [savingDefault, setSavingDefault] = useState(false);
+  const [defaultModelNotice, setDefaultModelNotice] = useState<{
+    kind: 'confirm_required' | 'error';
+    message: string;
+  } | null>(null);
 
   // Custom endpoint form & actions
   const [showEndpointForm, setShowEndpointForm] = useState(false);
@@ -280,6 +366,9 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
   const [savingEp, setSavingEp] = useState(false);
   const [validatingId, setValidatingId] = useState<string | null>(null);
   const [validateResult, setValidateResult] = useState<Record<string, CustomEndpointValidateResult>>({});
+  const [testKeyOpenId, setTestKeyOpenId] = useState<string | null>(null);
+  const [testKeyById, setTestKeyById] = useState<Record<string, string>>({});
+  const [testKeyAuthHintById, setTestKeyAuthHintById] = useState<Record<string, boolean>>({});
   const [formValidateResult, setFormValidateResult] = useState<CustomEndpointValidateResult | null>(null);
   const [activatingId, setActivatingId] = useState<string | null>(null);
   const [confirmDeleteEpId, setConfirmDeleteEpId] = useState<string | null>(null);
@@ -326,20 +415,29 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
   }, [loadAll]);
 
   useEffect(() => {
-    if (!showEndpointForm && !editingAuxTask && !confirmDeleteEpId) return;
+    if (qqbotGuardOpen) return;
+    if (!showEndpointForm && !editingAuxTask && !confirmDeleteEpId && !testKeyOpenId) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         if (confirmDeleteEpId) setConfirmDeleteEpId(null);
-        else if (editingAuxTask) setEditingAuxTask(null);
+        else if (testKeyOpenId) {
+          const closingId = testKeyOpenId;
+          setTestKeyOpenId(null);
+          setTestKeyById((prev) => {
+            const next = { ...prev };
+            delete next[closingId];
+            return next;
+          });
+        } else if (editingAuxTask) setEditingAuxTask(null);
         else if (showEndpointForm) setShowEndpointForm(false);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showEndpointForm, editingAuxTask, confirmDeleteEpId]);
+  }, [qqbotGuardOpen, showEndpointForm, editingAuxTask, confirmDeleteEpId, testKeyOpenId]);
 
   const handleSaveDefaultModel = async () => {
     if (!defaultModel.trim()) {
@@ -347,16 +445,34 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
       return;
     }
     setSavingDefault(true);
+    setDefaultModelNotice(null);
     try {
-      await api.setAgentDefaultModel({
+      const res = await api.setAgentDefaultModel({
         model: defaultModel.trim(),
         provider: defaultProvider.trim() || 'custom',
         reasoningEffort: defaultReasoning,
       });
+      if (res && res.ok === false) {
+        if (res.confirm_required) {
+          const msg =
+            res.message ||
+            res.warning ||
+            '上游返回需要确认（confirm_required），本次默认模型更改尚未生效。请核对模型与供应商，或在下方自定义端点中直接激活。';
+          setDefaultModelNotice({ kind: 'confirm_required', message: msg });
+          onToast(`需要确认：${msg}`);
+        } else {
+          const msg = res.message || res.error || res.detail || '上游未接受该默认模型变更';
+          setDefaultModelNotice({ kind: 'error', message: msg });
+          onToast(`保存默认模型未生效：${msg}`);
+        }
+        return;
+      }
       onToast('全局默认模型已保存');
       await loadAll();
     } catch (err) {
-      onToast(`保存默认模型失败：${errorMessage(err, '未知错误')}`);
+      const msg = errorMessage(err, '未知错误');
+      setDefaultModelNotice({ kind: 'error', message: msg });
+      onToast(`保存默认模型失败：${msg}`);
     } finally {
       setSavingDefault(false);
     }
@@ -469,8 +585,9 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
     }
   };
 
-  const handleValidateExistingEndpoint = async (ep: CustomEndpointItem) => {
+  const handleValidateExistingEndpoint = async (ep: CustomEndpointItem, overrideApiKey?: string) => {
     setValidatingId(ep.id);
+    const tempApiKey = (overrideApiKey ?? testKeyById[ep.id] ?? '').trim();
     try {
       const mode =
         ep.api_mode === 'chat_completions' ||
@@ -482,12 +599,40 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
         name: ep.name,
         base_url: ep.base_url,
         model: ep.model,
+        ...(tempApiKey ? { api_key: tempApiKey } : {}),
         api_mode: mode,
       });
       setValidateResult((prev) => ({ ...prev, [ep.id]: res }));
-      onToast(res.ok && res.reachable ? `「${ep.name}」连通正常` : `「${ep.name}」探测失败`);
+      if (res.ok && res.reachable) {
+        setTestKeyAuthHintById((prev) => ({ ...prev, [ep.id]: false }));
+        onToast(`「${ep.name}」连通正常`);
+      } else if (ep.hasApiKey && !tempApiKey && isAuthFailureMessage(res.message)) {
+        setTestKeyAuthHintById((prev) => ({ ...prev, [ep.id]: true }));
+        setTestKeyOpenId(ep.id);
+        onToast(`「${ep.name}」返回鉴权错误：已存密钥不可回显，可填入一次性临时密钥重试`);
+      } else {
+        onToast(`「${ep.name}」探测失败`);
+      }
     } catch (err) {
-      onToast(`探测异常：${errorMessage(err, '请求失败')}`);
+      const msg = errorMessage(err, '请求失败');
+      if (ep.hasApiKey && !tempApiKey && isAuthFailureError(err)) {
+        setValidateResult((prev) => ({
+          ...prev,
+          [ep.id]: {
+            ok: false,
+            reachable: false,
+            message: msg,
+            models: [],
+            transport_checked: '',
+            resolved_base_url: ep.base_url,
+          },
+        }));
+        setTestKeyAuthHintById((prev) => ({ ...prev, [ep.id]: true }));
+        setTestKeyOpenId(ep.id);
+        onToast(`「${ep.name}」返回鉴权错误（401/403），可填入一次性临时 API Key 重试探测`);
+      } else {
+        onToast(`探测异常：${msg}`);
+      }
     } finally {
       setValidatingId(null);
     }
@@ -499,6 +644,13 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
       const res = await settingsApi.deleteCustomEndpoint(id);
       setEndpoints(res.endpoints || []);
       setConfirmDeleteEpId(null);
+      if (testKeyOpenId === id) setTestKeyOpenId(null);
+      setTestKeyById((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       onToast('已删除自定义端点');
     } catch (err) {
       onToast(`删除失败：${errorMessage(err, '未知错误')}`);
@@ -575,31 +727,34 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
 
   const handleSaveMoa = async () => {
     if (!moaDraft) return;
+    const normalizedActive = normalizeMoaPresetPayload(moaDraft, true);
+    if (!normalizedActive.ok) {
+      onToast(normalizedActive.message);
+      return;
+    }
     setSavingMoa(true);
     try {
       const activeKey = moaDraft.active_preset || moaDraft.default_preset || 'default';
-      const hasPresets = Object.keys(moaDraft.presets || {}).length > 0;
-      const presetPayload = {
-        enabled: moaDraft.enabled,
-        reference_models: moaDraft.reference_models,
-        aggregator: moaDraft.aggregator,
-        reference_temperature: moaDraft.reference_temperature,
-        aggregator_temperature: moaDraft.aggregator_temperature,
-        reference_timeout: moaDraft.reference_timeout,
-        degraded_reference_policy:
-          moaDraft.degraded_reference_policy === 'silent' ? 'silent' : 'loud',
-        fanout: moaDraft.fanout || 'user_turn',
-      };
-      const payload = hasPresets
-        ? {
-            default_preset: moaDraft.default_preset || 'default',
-            active_preset: moaDraft.active_preset,
-            presets: {
-              ...moaDraft.presets,
-              [activeKey]: presetPayload,
-            },
+      const presetEntries = Object.entries(moaDraft.presets || {});
+      const hasPresets = presetEntries.length > 0;
+      let payload: MoaUpdatePayload;
+      if (hasPresets) {
+        const cleanPresets: Record<string, MoaPresetUpdatePayload> = {};
+        for (const [k, v] of presetEntries) {
+          const normalizedSibling = normalizeMoaPresetPayload(v, false);
+          if (normalizedSibling.ok) {
+            cleanPresets[k] = normalizedSibling.payload;
           }
-        : presetPayload;
+        }
+        cleanPresets[activeKey] = normalizedActive.payload;
+        payload = {
+          default_preset: moaDraft.default_preset || 'default',
+          active_preset: moaDraft.active_preset,
+          presets: cleanPresets,
+        };
+      } else {
+        payload = normalizedActive.payload;
+      }
 
       const updated = await settingsApi.updateMoaConfig(payload);
       setMoaDraft(updated);
@@ -678,6 +833,7 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
               onChange={(e) => {
                 const val = e.target.value;
                 setDefaultModel(val);
+                setDefaultModelNotice(null);
                 const matched = modelSnap?.options.find((opt) => opt.id === val);
                 if (matched?.provider) setDefaultProvider(matched.provider);
               }}
@@ -722,6 +878,38 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
             </select>
           </label>
         </div>
+
+        {defaultModelNotice && (
+          <div
+            className="p-3 f-mono text-xs flex items-start justify-between gap-3"
+            style={{
+              border: '1px solid var(--signal)',
+              background: 'var(--signal-tint)',
+              color: 'var(--signal)',
+            }}
+            role="alert"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <span className="shrink-0 mt-0.5"><WarningIcon size={13} /></span>
+              <div className="space-y-0.5">
+                <div className="font-bold">
+                  {defaultModelNotice.kind === 'confirm_required'
+                    ? '需要确认 · 默认模型未自动保存'
+                    : '默认模型保存未生效'}
+                </div>
+                <div style={{ color: 'var(--ink)' }}>{defaultModelNotice.message}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="pub-btn-icon-sm shrink-0"
+              aria-label="关闭提示"
+              onClick={() => setDefaultModelNotice(null)}
+            >
+              <CloseIcon size={11} />
+            </button>
+          </div>
+        )}
 
         <div className="flex justify-end">
           <button
@@ -901,6 +1089,14 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
                 {formValidateResult.message && (
                   <div style={{ color: 'var(--inst-ink)' }}>{formValidateResult.message}</div>
                 )}
+                {epForm.editingExisting &&
+                  !epForm.api_key.trim() &&
+                  (!formValidateResult.ok || !formValidateResult.reachable) &&
+                  isAuthFailureMessage(formValidateResult.message) && (
+                    <div style={{ color: 'var(--inst-led)' }}>
+                      提示：编辑态留空 API Key 不会回传已存密钥。如需校验鉴权，可在上方临时填入 API Key 后点「测试连通性」（不会自动保存）。
+                    </div>
+                  )}
                 {formValidateResult.models.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {formValidateResult.models.slice(0, 12).map((m) => (
@@ -1026,6 +1222,28 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
                       >
                         {validatingId === ep.id ? '测试中...' : '测试连通性'}
                       </button>
+                      {ep.hasApiKey && (
+                        <button
+                          type="button"
+                          className="pub-btn-ghost f-mono"
+                          data-active={testKeyOpenId === ep.id ? 'true' : 'false'}
+                          onClick={() => {
+                            if (testKeyOpenId === ep.id) {
+                              setTestKeyOpenId(null);
+                              setTestKeyById((prev) => {
+                                const next = { ...prev };
+                                delete next[ep.id];
+                                return next;
+                              });
+                            } else {
+                              setTestKeyOpenId(ep.id);
+                            }
+                          }}
+                          title="输入一次性临时 API Key 用于连通性校验（不会持久化）"
+                        >
+                          <KeyIcon size={12} /> 临时密钥测试
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="pub-btn-ghost f-mono"
@@ -1062,6 +1280,67 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
                       )}
                     </div>
                   </div>
+
+                  {testKeyOpenId === ep.id && (
+                    <div
+                      className="p-3 space-y-2"
+                      style={{
+                        background: 'var(--paper-alt)',
+                        border: `1px solid ${testKeyAuthHintById[ep.id] ? 'var(--signal)' : 'var(--rule-strong)'}`,
+                      }}
+                    >
+                      <div
+                        className="text-xs leading-relaxed"
+                        style={{ color: testKeyAuthHintById[ep.id] ? 'var(--signal)' : 'var(--ink-muted)' }}
+                      >
+                        {testKeyAuthHintById[ep.id]
+                          ? '上游返回鉴权失败（401/403）：由于已存 API Key 严格只写不回显，本次探测未附带旧密钥。可在此填入一次性临时 API Key 重新探测（仅本次校验使用，绝不保存）。'
+                          : '输入一次性临时 API Key 用于本次连通性探测（仅内存临时使用，不会保存或覆写现有密钥）。'}
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="pub-input f-mono text-xs flex-1 min-w-[200px]"
+                          value={testKeyById[ep.id] || ''}
+                          onChange={(e) =>
+                            setTestKeyById((prev) => ({ ...prev, [ep.id]: e.target.value }))
+                          }
+                          placeholder="输入一次性临时 API Key（仅本次测试）"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleValidateExistingEndpoint(ep);
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="pub-btn-primary f-mono"
+                          style={{ minHeight: '32px', padding: '4px 12px' }}
+                          disabled={validatingId === ep.id || !(testKeyById[ep.id] || '').trim()}
+                          onClick={() => void handleValidateExistingEndpoint(ep)}
+                        >
+                          {validatingId === ep.id ? '探测中...' : '使用临时密钥重试'}
+                        </button>
+                        <button
+                          type="button"
+                          className="pub-btn-ghost f-mono"
+                          onClick={() => {
+                            setTestKeyOpenId(null);
+                            setTestKeyById((prev) => {
+                              const next = { ...prev };
+                              delete next[ep.id];
+                              return next;
+                            });
+                          }}
+                        >
+                          收起
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {probe && (
                     <div className="inst-panel f-mono text-xs flex items-center justify-between gap-2 flex-wrap">
@@ -1257,16 +1536,22 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
                 type="text"
                 className="pub-input f-mono text-xs"
                 value={moaDraft.aggregator?.provider || ''}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextProvider = e.target.value;
+                  const curModel = moaDraft.aggregator?.model || '';
                   setMoaDraft({
                     ...moaDraft,
-                    aggregator: {
-                      provider: e.target.value,
-                      model: moaDraft.aggregator?.model || '',
-                    },
-                  })
-                }
-                placeholder="openrouter / custom"
+                    aggregator:
+                      !nextProvider && !curModel
+                        ? null
+                        : {
+                            ...(moaDraft.aggregator || {}),
+                            provider: nextProvider,
+                            model: curModel,
+                          },
+                  });
+                }}
+                placeholder="openrouter / custom（留空省略）"
               />
             </label>
             <label className="space-y-1">
@@ -1277,16 +1562,22 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast }) => {
                 type="text"
                 className="pub-input f-mono text-xs"
                 value={moaDraft.aggregator?.model || ''}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextModel = e.target.value;
+                  const curProvider = moaDraft.aggregator?.provider || '';
                   setMoaDraft({
                     ...moaDraft,
-                    aggregator: {
-                      provider: moaDraft.aggregator?.provider || 'custom',
-                      model: e.target.value,
-                    },
-                  })
-                }
-                placeholder="例如：claude-sonnet"
+                    aggregator:
+                      !curProvider && !nextModel
+                        ? null
+                        : {
+                            ...(moaDraft.aggregator || {}),
+                            provider: curProvider,
+                            model: nextModel,
+                          },
+                  });
+                }}
+                placeholder="例如：claude-sonnet（留空省略）"
               />
             </label>
             <label className="space-y-1">
@@ -2038,11 +2329,13 @@ const ConfigSchemaPanel: FC<ConfigSchemaPanelProps> = ({ onToast }) => {
 interface ChannelsPairingWebhooksPanelProps {
   onToast: (msg: string) => void;
   requestQqbotConfirm: (req: QqbotGuardRequest) => void;
+  qqbotGuardOpen: boolean;
 }
 
 const ChannelsPairingWebhooksPanel: FC<ChannelsPairingWebhooksPanelProps> = ({
   onToast,
   requestQqbotConfirm,
+  qqbotGuardOpen,
 }) => {
   // 3 COMPLETELY INDEPENDENT concurrent states so slow platform probing NEVER blocks Pairing or Webhooks!
   const [platformsLoading, setPlatformsLoading] = useState(true);
@@ -2131,6 +2424,7 @@ const ChannelsPairingWebhooksPanel: FC<ChannelsPairingWebhooksPanelProps> = ({
   }, [loadPlatforms, loadPairing, loadWebhooks]);
 
   useEffect(() => {
+    if (qqbotGuardOpen) return;
     if (!showWebhookForm && !expandedPlatformId && !confirmDeleteWebhook) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -2144,7 +2438,7 @@ const ChannelsPairingWebhooksPanel: FC<ChannelsPairingWebhooksPanelProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showWebhookForm, expandedPlatformId, confirmDeleteWebhook]);
+  }, [qqbotGuardOpen, showWebhookForm, expandedPlatformId, confirmDeleteWebhook]);
 
   const executePlatformUpdate = async (
     platform: MessagingPlatformItem,
@@ -2205,7 +2499,11 @@ const ChannelsPairingWebhooksPanel: FC<ChannelsPairingWebhooksPanelProps> = ({
       ...(Object.keys(envToSend).length > 0 ? { env: envToSend } : {}),
       ...(clearList.length > 0 ? { clear_env: clearList } : {}),
     };
-    if (isQqbotEntity(platform.id)) {
+    const touchesQqbot =
+      isQqbotEntity(platform.id) ||
+      Object.keys(envToSend).some(isQqbotEnvKey) ||
+      clearList.some(isQqbotEnvKey);
+    if (touchesQqbot) {
       requestQqbotConfirm({
         title: '确认修改 QQBot 通道凭据？',
         description: '覆盖或清除 QQBot 凭据可能导致现有 QQBot 连接中断。请输入确认口令后执行。',
@@ -3147,9 +3445,14 @@ const ChannelsPairingWebhooksPanel: FC<ChannelsPairingWebhooksPanelProps> = ({
 interface EnvSecretsPanelProps {
   onToast: (msg: string) => void;
   requestQqbotConfirm: (req: QqbotGuardRequest) => void;
+  qqbotGuardOpen: boolean;
 }
 
-const EnvSecretsPanel: FC<EnvSecretsPanelProps> = ({ onToast, requestQqbotConfirm }) => {
+const EnvSecretsPanel: FC<EnvSecretsPanelProps> = ({
+  onToast,
+  requestQqbotConfirm,
+  qqbotGuardOpen,
+}) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [snap, setSnap] = useState<EnvVarsSnapshot | null>(null);
@@ -3186,6 +3489,7 @@ const EnvSecretsPanel: FC<EnvSecretsPanelProps> = ({ onToast, requestQqbotConfir
   }, [loadEnv]);
 
   useEffect(() => {
+    if (qqbotGuardOpen) return;
     if (!showAddForm && !editingKey && !confirmDeleteKey) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -3204,7 +3508,7 @@ const EnvSecretsPanel: FC<EnvSecretsPanelProps> = ({ onToast, requestQqbotConfir
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [showAddForm, editingKey, confirmDeleteKey]);
+  }, [qqbotGuardOpen, showAddForm, editingKey, confirmDeleteKey]);
 
   const executePutEnv = async (key: string, value: string, confirmPlatform?: string) => {
     setSavingKey(key);
@@ -3727,16 +4031,23 @@ const SettingsWorkspace: FC<WorkbenchWorkspaceProps> = ({
             </button>
           </div>
 
-          {subTab === 'models' && <ModelsEndpointsPanel onToast={onToast} />}
+          {subTab === 'models' && (
+            <ModelsEndpointsPanel onToast={onToast} qqbotGuardOpen={Boolean(qqbotGuard)} />
+          )}
           {subTab === 'config' && <ConfigSchemaPanel onToast={onToast} />}
           {subTab === 'channels' && (
             <ChannelsPairingWebhooksPanel
               onToast={onToast}
               requestQqbotConfirm={requestQqbotConfirm}
+              qqbotGuardOpen={Boolean(qqbotGuard)}
             />
           )}
           {subTab === 'env' && (
-            <EnvSecretsPanel onToast={onToast} requestQqbotConfirm={requestQqbotConfirm} />
+            <EnvSecretsPanel
+              onToast={onToast}
+              requestQqbotConfirm={requestQqbotConfirm}
+              qqbotGuardOpen={Boolean(qqbotGuard)}
+            />
           )}
         </div>
       </div>

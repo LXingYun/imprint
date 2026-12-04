@@ -156,6 +156,7 @@ const MemoryWorkspace: FC<WorkbenchWorkspaceProps> = ({
   const [curatorPauseBusy, setCuratorPauseBusy] = useState<boolean>(false);
   const [curatorRunning, setCuratorRunning] = useState<boolean>(false);
   const [curatorRunResult, setCuratorRunResult] = useState<CuratorRunResponse | null>(null);
+  const curatorPollInFlightRef = useRef(false);
 
   // ── Profiles Create / Edit / Delete UI State ─────────────────────────────
   const [showCreateProfile, setShowCreateProfile] = useState<boolean>(false);
@@ -274,12 +275,18 @@ const MemoryWorkspace: FC<WorkbenchWorkspaceProps> = ({
   useEffect(() => {
     if (!curatorRunResult || !curatorRunResult.running) return;
     let cancelled = false;
+    let consecutiveErrors = 0;
+    curatorPollInFlightRef.current = false;
     const actionName = curatorRunResult.name || 'curator-run';
     const timer = window.setInterval(() => {
+      if (curatorPollInFlightRef.current) return;
+      curatorPollInFlightRef.current = true;
       void memoryApi
         .getActionStatus(actionName, 200)
         .then((snap) => {
           if (cancelled) return;
+          consecutiveErrors = 0;
+          setCuratorError(null);
           setCuratorRunResult((prev) =>
             prev
               ? {
@@ -302,12 +309,23 @@ const MemoryWorkspace: FC<WorkbenchWorkspaceProps> = ({
             );
           }
         })
-        .catch(() => {
-          // Transient polling error; retry on next interval
+        .catch((err) => {
+          if (cancelled) return;
+          consecutiveErrors += 1;
+          const msg = err instanceof Error ? err.message : '网络异常';
+          setCuratorError(`Curator 进度轮询失败：${msg}`);
+          if (consecutiveErrors >= 3) {
+            setCuratorRunResult((prev) => (prev ? { ...prev, running: false, ok: false } : prev));
+            onToast(`Curator 进度轮询连续失败，已停止轮询：${msg}`);
+          }
+        })
+        .finally(() => {
+          curatorPollInFlightRef.current = false;
         });
     }, 1500);
     return () => {
       cancelled = true;
+      curatorPollInFlightRef.current = false;
       window.clearInterval(timer);
     };
   }, [curatorRunResult?.running, curatorRunResult?.name, loadCurator, onToast]);

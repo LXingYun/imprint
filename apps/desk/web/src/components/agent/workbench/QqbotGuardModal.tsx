@@ -44,6 +44,7 @@ export function QqbotGuardModal({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         if (!busy) onCancel();
       }
     };

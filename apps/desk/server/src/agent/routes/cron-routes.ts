@@ -165,6 +165,7 @@ export function registerCronRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps):
     const res = await deps.hermesProxy(deps.config, `/api/cron/jobs${qs}`, {
       method: 'POST',
       body: JSON.stringify(upstreamBody),
+      contentType: 'application/json',
     });
     return forwardHermesJson(c, res, (raw) => ({ job: sanitizeCronJob(raw) }));
   });
@@ -223,6 +224,7 @@ export function registerCronRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps):
       {
         method: 'PUT',
         body: JSON.stringify({ updates }),
+        contentType: 'application/json',
       }
     );
     return forwardHermesJson(c, res, (raw) => ({ job: sanitizeCronJob(raw) }));
