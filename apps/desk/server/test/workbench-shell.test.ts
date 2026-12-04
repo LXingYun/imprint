@@ -143,6 +143,53 @@ describe('Workbench Shell Security Gate & Allowlist Routes', () => {
     expect(body.lines).toEqual(['ok']);
     db.close();
   });
+
+  it('redacts secrets and strips host paths on GET /api/agent/actions/:name/status while preserving *_tokens metrics', async () => {
+    const fakeSk = ['sk', 'alphaBetaGammaDelta123456'].join('-');
+    const { app, db } = makeWorkbenchTestApp({ ip: '10.0.0.5' }, async () => ({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        name: 'doctor',
+        running: false,
+        exit_code: 0,
+        pid: 202,
+        path: '/home/example/.hermes/actions/doctor.log',
+        hermes_home: '/home/example/.hermes',
+        detail: 'checked /home/example/.hermes/config.yaml with Bearer top-secret-jwt',
+        lines: [
+          '\u001b[32m[OK]\u001b[0m Loaded config from /home/example/.hermes/config.yaml',
+          `Header Authorization: Bearer ${fakeSk}`,
+          `Upstream X-Hermes-Session-Token: sess-super-secret-99`,
+          `Probe api_key=my_api_secret_val token=my_tok_val total_tokens=420 input_tokens=120`,
+          `Raw key ${fakeSk} found in /Users/example/work/app`,
+        ],
+      }),
+    }));
+
+    const res = await app.request('/api/agent/actions/doctor/status?lines=50');
+    expect(res.status).toBe(200);
+    const rawText = await res.text();
+    expect(rawText).not.toContain(fakeSk);
+    expect(rawText).not.toContain('top-secret-jwt');
+    expect(rawText).not.toContain('sess-super-secret-99');
+    expect(rawText).not.toContain('my_api_secret_val');
+    expect(rawText).not.toContain('my_tok_val');
+    expect(rawText).not.toContain('/home/example');
+    expect(rawText).not.toContain('/Users/example');
+
+    const body = JSON.parse(rawText) as Record<string, unknown>;
+    expect('path' in body).toBe(false);
+    expect('hermes_home' in body).toBe(false);
+    expect(body.detail).toBe('checked ~/.hermes/config.yaml with Bearer [REDACTED]');
+    const lines = body.lines as string[];
+    expect(lines[0]).toBe('[OK] Loaded config from ~/.hermes/config.yaml');
+    expect(lines[1]).toBe('Header Authorization: [REDACTED]');
+    expect(lines[2]).toBe('Upstream X-Hermes-Session-Token: [REDACTED]');
+    expect(lines[3]).toBe('Probe api_key=[REDACTED] token=[REDACTED] total_tokens=420 input_tokens=120');
+    expect(lines[4]).toBe('Raw key [REDACTED] found in ~/work/app');
+    db.close();
+  });
 });
 
 describe('Hermes Proxy Extensions (timeoutMs & proxyHermesRaw)', () => {
@@ -203,6 +250,13 @@ describe('Hermes Proxy Extensions (timeoutMs & proxyHermesRaw)', () => {
       expect(dl.headers['content-disposition']).toBe('attachment; filename="sample.bin"');
       expect(Buffer.from(dl.body as ArrayBuffer)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]));
 
+      // 2b. Streaming download via proxyHermesRaw({ stream: true }) returns ReadableStream<Uint8Array>
+      const dlStream = await proxyHermesRaw(config, '/api/files/download', { method: 'GET', stream: true });
+      expect(dlStream.status).toBe(200);
+      expect(dlStream.body instanceof ReadableStream).toBe(true);
+      const streamedBuf = Buffer.from(await new Response(dlStream.body as ReadableStream<Uint8Array>).arrayBuffer());
+      expect(streamedBuf).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]));
+
       // 3. FormData upload preserves multipart boundary & session token
       const form = new FormData();
       form.append('path', 'notes/hello.txt');
@@ -228,6 +282,32 @@ describe('Hermes Proxy Extensions (timeoutMs & proxyHermesRaw)', () => {
       expect(rawRes.status).toBe(200);
       const rawReq = received.find((r) => r.url === '/api/files/raw');
       expect(rawReq?.bodyBytes).toEqual(Buffer.from([1, 2, 3, 4, 5]));
+
+      // 4b. proxyHermesRest defaults Content-Type to application/json when body is supplied without contentType
+      const implicitJsonRes = await proxyHermesRest(config, '/api/implicit-json', {
+        method: 'POST',
+        body: JSON.stringify({ hello: 'world' }),
+      });
+      expect(implicitJsonRes.status).toBe(200);
+      const implicitJsonReq = received.find((r) => r.url === '/api/implicit-json');
+      expect(implicitJsonReq?.contentType).toBe('application/json');
+      expect(implicitJsonReq?.token).toBe('test-session-token');
+
+      // 4c. proxyHermesRest respects explicit contentType override
+      const explicitCtRes = await proxyHermesRest(config, '/api/explicit-ct', {
+        method: 'POST',
+        body: 'plain text',
+        contentType: 'text/plain',
+      });
+      expect(explicitCtRes.status).toBe(200);
+      const explicitCtReq = received.find((r) => r.url === '/api/explicit-ct');
+      expect(explicitCtReq?.contentType).toBe('text/plain');
+
+      // 4d. proxyHermesRest omits Content-Type on bodyless GET
+      const getRes = await proxyHermesRest(config, '/api/no-body', { method: 'GET' });
+      expect(getRes.status).toBe(200);
+      const getReq = received.find((r) => r.url === '/api/no-body');
+      expect(getReq?.contentType).toBeUndefined();
 
       // 5. Unconfigured Hermes returns 503
       const unconfigured = loadConfig({ PORT: '3100', DATA_DIR: '/tmp', HERMES_URL: '' });

@@ -30,6 +30,7 @@ export interface HermesRawInit {
   contentType?: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  stream?: boolean;
 }
 
 export interface HermesRawResult {
@@ -399,7 +400,11 @@ export async function proxyHermesRest(
   const token = readHermesToken(config);
   const headers: Record<string, string> = {};
   if (token) headers['X-Hermes-Session-Token'] = token;
-  if (init.contentType) headers['Content-Type'] = init.contentType;
+  if (init.contentType) {
+    headers['Content-Type'] = init.contentType;
+  } else if (init.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   const timeoutMs = init.timeoutMs && init.timeoutMs > 0 ? init.timeoutMs : 15_000;
 
   try {
@@ -465,7 +470,7 @@ export async function proxyHermesRaw(
     res.headers.forEach((value, key) => {
       resHeaders[key.toLowerCase()] = value;
     });
-    const body = await res.arrayBuffer();
+    const body: HermesRawResult['body'] = init.stream && res.body ? res.body : await res.arrayBuffer();
     return {
       status: res.status,
       headers: resHeaders,

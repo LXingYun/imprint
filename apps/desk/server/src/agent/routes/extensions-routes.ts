@@ -545,7 +545,17 @@ export function registerExtensionsRoutes(app: WorkbenchApp, deps: WorkbenchRoute
         return c.json({ error: 'INVALID_INPUT', issues: parsedMap.error.issues }, 400);
       }
       const cfgRes = await hermesProxy(config, '/api/config', { method: 'GET' });
-      const existingMap = asPlainObject(asPlainObject(safeJsonParse(cfgRes.body)).mcp_servers);
+      if (cfgRes.status >= 400) {
+        return forwardHermesJson(c, cfgRes);
+      }
+      const cfgParsed = safeJsonParse(cfgRes.body);
+      if (!cfgParsed || typeof cfgParsed !== 'object' || Array.isArray(cfgParsed)) {
+        return c.json(
+          { error: 'UPSTREAM_INVALID_JSON', message: 'Invalid upstream config response' },
+          502
+        );
+      }
+      const existingMap = asPlainObject((cfgParsed as Record<string, unknown>).mcp_servers);
       const nextServers: Record<string, Record<string, unknown>> = {};
       for (const [srvName, srvVal] of Object.entries(parsedMap.data.servers)) {
         const prev = asPlainObject(existingMap[srvName]);
@@ -579,9 +589,28 @@ export function registerExtensionsRoutes(app: WorkbenchApp, deps: WorkbenchRoute
       hermesProxy(config, '/api/mcp/servers', { method: 'GET' }),
     ]);
 
-    const currentServers = listRes.status >= 200 && listRes.status < 300
-      ? sanitizeMcpServersList(safeJsonParse(listRes.body))
-      : [];
+    if (listRes.status >= 400) {
+      return forwardHermesJson(c, listRes);
+    }
+    if (cfgRes.status >= 400) {
+      return forwardHermesJson(c, cfgRes);
+    }
+    const listParsed = safeJsonParse(listRes.body);
+    if (listParsed === null || typeof listParsed !== 'object') {
+      return c.json(
+        { error: 'UPSTREAM_INVALID_JSON', message: 'Invalid upstream MCP servers response' },
+        502
+      );
+    }
+    const cfgParsed = safeJsonParse(cfgRes.body);
+    if (!cfgParsed || typeof cfgParsed !== 'object' || Array.isArray(cfgParsed)) {
+      return c.json(
+        { error: 'UPSTREAM_INVALID_JSON', message: 'Invalid upstream config response' },
+        502
+      );
+    }
+
+    const currentServers = sanitizeMcpServersList(listParsed);
     const pluginOwnedNames = new Set(
       currentServers.filter((s) => s.source === 'plugin').map((s) => s.name)
     );
@@ -589,7 +618,7 @@ export function registerExtensionsRoutes(app: WorkbenchApp, deps: WorkbenchRoute
       return c.json({ error: 'MCP_PLUGIN_MANAGED', message: 'Plugin-managed MCP servers cannot be edited here' }, 409);
     }
 
-    const cfgObj = cfgRes.status >= 200 && cfgRes.status < 300 ? asPlainObject(safeJsonParse(cfgRes.body)) : {};
+    const cfgObj = asPlainObject(cfgParsed);
     const existingMapRaw = asPlainObject(cfgObj.mcp_servers);
     const nextMap: Record<string, Record<string, unknown>> = {};
     for (const [k, v] of Object.entries(existingMapRaw)) {

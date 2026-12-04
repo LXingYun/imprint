@@ -67,20 +67,9 @@ export function isRedactedSentinelValue(value: string): boolean {
   );
 }
 
-export function sanitizeEnvRedactedValue(
-  key: string,
-  isSet: boolean,
-  isPassword: boolean,
-  rawRedacted: unknown
-): string {
-  if (!isSet) return '';
-  if (isPassword || isSensitiveEnvKey(key)) {
-    return REDACTED_PLACEHOLDER;
-  }
-  if (typeof rawRedacted === 'string' && rawRedacted.includes('«redacted:')) {
-    return REDACTED_PLACEHOLDER;
-  }
-  return REDACTED_PLACEHOLDER;
+export function sanitizeEnvRedactedValue(isSet: boolean): string {
+  // All set .env values are strictly write-only (never echo plaintext or redacted prefix/suffix fragments).
+  return isSet ? REDACTED_PLACEHOLDER : '';
 }
 
 export function sanitizeEnvMap(raw: unknown): Record<string, SanitizedEnvEntry> {
@@ -93,7 +82,7 @@ export function sanitizeEnvMap(raw: unknown): Record<string, SanitizedEnvEntry> 
     const rec = val as Record<string, unknown>;
     const isSet = Boolean(rec.is_set);
     const isPassword = Boolean(rec.is_password);
-    const redactedValue = sanitizeEnvRedactedValue(key, isSet, isPassword, rec.redacted_value);
+    const redactedValue = sanitizeEnvRedactedValue(isSet);
 
     result[key] = {
       key,
@@ -688,7 +677,7 @@ function sanitizePlatformEnvVar(raw: unknown): SanitizedPlatformEnvVar | null {
     key,
     required: Boolean(raw.required),
     is_set: isSet,
-    redacted_value: sanitizeEnvRedactedValue(key, isSet, isPassword, raw.redacted_value),
+    redacted_value: sanitizeEnvRedactedValue(isSet),
     value: null,
     description: typeof raw.description === 'string' ? raw.description : '',
     prompt: typeof raw.prompt === 'string' ? raw.prompt : key,

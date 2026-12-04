@@ -2214,7 +2214,9 @@ const McpPanel: FC<McpPanelProps> = ({
     entryName: string;
     action: string;
     status: ActionStatusResponse | null;
+    pollError?: string | null;
   } | null>(null);
+  const mcpPollInFlightRef = useRef(false);
 
   const loadMcpCatalog = useCallback(async () => {
     setCatalogLoading(true);
@@ -2243,11 +2245,19 @@ const McpPanel: FC<McpPanelProps> = ({
   useEffect(() => {
     if (!bgAction || !bgRunning) return;
     let disposed = false;
+    let consecutiveErrors = 0;
+    mcpPollInFlightRef.current = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
     const pollOnce = async () => {
+      if (mcpPollInFlightRef.current) return;
+      mcpPollInFlightRef.current = true;
       try {
         const st = await extensionsApi.getActionStatus(bgAction, 80);
         if (disposed) return;
-        setBgInstall((prev) => (prev && prev.action === bgAction ? { ...prev, status: st } : prev));
+        consecutiveErrors = 0;
+        setBgInstall((prev) =>
+          prev && prev.action === bgAction ? { ...prev, status: st, pollError: null } : prev
+        );
         if (!st.running) {
           if (st.exit_code === 0 || st.exit_code === null) {
             onToast(`MCP ${bgEntryName} 后台安装完成`);
@@ -2257,15 +2267,27 @@ const McpPanel: FC<McpPanelProps> = ({
           void onRefreshServers();
           void loadMcpCatalog();
         }
-      } catch {
-        // retry on next tick
+      } catch (err) {
+        if (disposed) return;
+        consecutiveErrors += 1;
+        const msg = errMessage(err);
+        setBgInstall((prev) =>
+          prev && prev.action === bgAction ? { ...prev, pollError: msg } : prev
+        );
+        if (consecutiveErrors >= 3) {
+          if (timer !== null) clearInterval(timer);
+          onToast(`MCP ${bgEntryName} 安装状态轮询失败：${msg}`);
+        }
+      } finally {
+        mcpPollInFlightRef.current = false;
       }
     };
     void pollOnce();
-    const timer = setInterval(() => void pollOnce(), 1500);
+    timer = setInterval(() => void pollOnce(), 1500);
     return () => {
       disposed = true;
-      clearInterval(timer);
+      mcpPollInFlightRef.current = false;
+      if (timer !== null) clearInterval(timer);
     };
   }, [bgAction, bgRunning, bgEntryName, onToast, onRefreshServers, loadMcpCatalog]);
 
@@ -2565,7 +2587,7 @@ const McpPanel: FC<McpPanelProps> = ({
                   ? '已完成'
                   : `失败 (exit ${bgInstall.status.exit_code})`}
             </span>
-            {bgInstall.status && !bgInstall.status.running && (
+            {((bgInstall.status && !bgInstall.status.running) || Boolean(bgInstall.pollError)) && (
               <button
                 type="button"
                 onClick={() => setBgInstall(null)}
@@ -2576,6 +2598,11 @@ const McpPanel: FC<McpPanelProps> = ({
               </button>
             )}
           </div>
+          {bgInstall.pollError && (
+            <div className="f-mono text-[11px]" style={{ color: 'var(--inst-led)' }}>
+              ▲ 状态轮询异常：{bgInstall.pollError}
+            </div>
+          )}
           {bgInstall.status && bgInstall.status.lines.length > 0 && (
             <pre className="f-mono text-[11px] m-0 max-h-40 overflow-y-auto whitespace-pre-wrap">
               {bgInstall.status.lines.slice(-25).join('\n')}

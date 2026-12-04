@@ -104,3 +104,54 @@ export function stripHostPaths<T>(obj: T, options?: StripHostPathsOptions): T {
 
   return walk(obj) as T;
 }
+
+const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const HERMES_SESSION_TOKEN_RE =
+  /(X-Hermes-Session-Token\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
+const AUTH_HEADER_RE =
+  /(Authorization\s*[:=]\s*)(?!\[REDACTED\])(?:(?:Bearer|Basic|Token)\s+)?(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
+const BEARER_TOKEN_RE =
+  /\bBearer\s+(?!\[REDACTED\])(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
+const SK_TOKEN_RE = /\bsk-[A-Za-z0-9_-]{8,}/g;
+const SECRET_KV_RE =
+  /(["']?(?:(?:[a-z0-9_-]+_)?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|password|passwd)|\btoken)["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
+
+export function stripAnsi(input: string): string {
+  return input.replace(ANSI_ESCAPE_RE, '');
+}
+
+export function redactSecretText(line: string): string {
+  let clean = stripAnsi(line);
+  clean = clean.replace(HERMES_SESSION_TOKEN_RE, '$1[REDACTED]');
+  clean = clean.replace(AUTH_HEADER_RE, '$1[REDACTED]');
+  clean = clean.replace(BEARER_TOKEN_RE, 'Bearer [REDACTED]');
+  clean = clean.replace(SK_TOKEN_RE, '[REDACTED]');
+  clean = clean.replace(SECRET_KV_RE, '$1[REDACTED]');
+  return clean;
+}
+
+export function sanitizeActionStatusPayload(raw: unknown): Record<string, unknown> {
+  const stripped = stripHostPaths(raw);
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      return stripHostPaths(redactSecretText(value));
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => walk(item));
+    }
+    if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = k === 'lines' && Array.isArray(v)
+          ? v.map((line) => stripHostPaths(redactSecretText(String(line ?? ''))))
+          : walk(v);
+      }
+      return out;
+    }
+    return value;
+  };
+  const sanitized = walk(stripped);
+  return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)
+    ? (sanitized as Record<string, unknown>)
+    : {};
+}

@@ -471,6 +471,39 @@ describe('Files Routes — Binary Download', () => {
     expect(Array.from(bytes)).toEqual(Array.from(payload));
     expect(rawCalls).toHaveLength(1);
     expect(rawCalls[0].path).toBe('/api/files/download?path=%2Fhome%2Ftestuser%2Fchart.png');
+    expect(rawCalls[0].init?.stream).toBe(true);
+    db.close();
+  });
+
+  it('streams ReadableStream<Uint8Array> download bodies cleanly through GET /api/agent/files/download', async () => {
+    const chunks = [new Uint8Array([10, 20, 30]), new Uint8Array([40, 50, 60])];
+    const rawCalls: Array<{ path: string; init?: HermesRawInit }> = [];
+    const { app, db } = makeFilesTestApp(
+      { ip: '10.0.0.5' },
+      async () => ({ status: 200, body: '{}', contentType: 'application/json' }),
+      async (_cfg, path, init) => {
+        rawCalls.push({ path, init });
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const c of chunks) controller.enqueue(c);
+            controller.close();
+          },
+        });
+        return {
+          status: 200,
+          contentType: 'application/octet-stream',
+          headers: { 'content-type': 'application/octet-stream' },
+          body: stream,
+        };
+      }
+    );
+
+    const res = await app.request(`/api/agent/files/download?path=${encodeURIComponent('/home/testuser/archive.bin')}`);
+    expect(res.status).toBe(200);
+    expect(rawCalls[0].init?.stream).toBe(true);
+    expect(res.headers.get('content-disposition')).toContain('archive.bin');
+    const out = new Uint8Array(await res.arrayBuffer());
+    expect(Array.from(out)).toEqual([10, 20, 30, 40, 50, 60]);
     db.close();
   });
 });

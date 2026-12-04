@@ -723,4 +723,43 @@ describe('Observe Workspace Routes — Defensive Edge Cases', () => {
 
     db.close();
   });
+
+  it('redacts secrets and strips /home/<user> host paths on GET /api/agent/logs while preserving *_tokens metrics', async () => {
+    const fakeSk = ['sk', 'logSecretValue98765432100'].join('-');
+    const { app, db } = makeObserveTestApp({ ip: '10.0.0.5' }, async (_cfg, path) => {
+      if (path.startsWith('/api/logs')) {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            file: 'agent',
+            lines: [
+              `INFO reading /home/example/.hermes/memories/MEMORY.md total_tokens=999 output_tokens=88`,
+              `WARN Bearer secret-bearer-123 key=${fakeSk} api_key=leak-me-123 token=tok-999`,
+              `DEBUG X-Hermes-Session-Token: hermes-tok-abc path=/Users/example/project/a.ts`,
+            ],
+          }),
+        };
+      }
+      return { status: 404, body: '{}', contentType: 'application/json' };
+    });
+
+    const res = await app.request('/api/agent/logs?file=agent&lines=50');
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain(fakeSk);
+    expect(text).not.toContain('secret-bearer-123');
+    expect(text).not.toContain('leak-me-123');
+    expect(text).not.toContain('tok-999');
+    expect(text).not.toContain('hermes-tok-abc');
+    expect(text).not.toContain('/home/example');
+    expect(text).not.toContain('/Users/example');
+
+    const body = JSON.parse(text) as { lines: string[] };
+    expect(body.lines[0]).toBe('INFO reading ~/.hermes/memories/MEMORY.md total_tokens=999 output_tokens=88');
+    expect(body.lines[1]).toBe('WARN Bearer [REDACTED] key=[REDACTED] api_key=[REDACTED] token=[REDACTED]');
+    expect(body.lines[2]).toBe('DEBUG X-Hermes-Session-Token: [REDACTED] path=~/project/a.ts');
+
+    db.close();
+  });
 });

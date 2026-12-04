@@ -1042,4 +1042,79 @@ describe('Extensions Routes — Toolsets, Terminal Backends & MCP CRUD', () => {
     });
     db.close();
   });
+
+  it('fails fast on PUT /api/agent/mcp/servers without calling upstream PUT when GET /api/config or GET /api/mcp/servers fails or returns invalid JSON', async () => {
+    const scenarios: Array<{
+      label: string;
+      cfgRes: { status: number; body: string; contentType: string };
+      listRes: { status: number; body: string; contentType: string };
+      requestBody: Record<string, unknown>;
+      expectedStatus: number;
+    }> = [
+      {
+        label: 'single-server edit when GET /api/config returns 500',
+        cfgRes: { status: 500, body: JSON.stringify({ error: 'INTERNAL' }), contentType: 'application/json' },
+        listRes: { status: 200, body: JSON.stringify({ servers: [] }), contentType: 'application/json' },
+        requestBody: { name: 'github', url: 'https://mcp.example.invalid' },
+        expectedStatus: 500,
+      },
+      {
+        label: 'single-server edit when GET /api/mcp/servers returns 502',
+        cfgRes: { status: 200, body: JSON.stringify({ mcp_servers: {} }), contentType: 'application/json' },
+        listRes: { status: 502, body: JSON.stringify({ error: 'HERMES_UNREACHABLE' }), contentType: 'application/json' },
+        requestBody: { name: 'github', url: 'https://mcp.example.invalid' },
+        expectedStatus: 502,
+      },
+      {
+        label: 'single-server edit when GET /api/config returns unparseable JSON',
+        cfgRes: { status: 200, body: 'not-valid-json{', contentType: 'application/json' },
+        listRes: { status: 200, body: JSON.stringify({ servers: [] }), contentType: 'application/json' },
+        requestBody: { name: 'github', url: 'https://mcp.example.invalid' },
+        expectedStatus: 502,
+      },
+      {
+        label: 'single-server edit when GET /api/mcp/servers returns unparseable JSON',
+        cfgRes: { status: 200, body: JSON.stringify({ mcp_servers: {} }), contentType: 'application/json' },
+        listRes: { status: 200, body: 'not-valid-json{', contentType: 'application/json' },
+        requestBody: { name: 'github', url: 'https://mcp.example.invalid' },
+        expectedStatus: 502,
+      },
+      {
+        label: 'whole-map replace when GET /api/config returns 502',
+        cfgRes: { status: 502, body: JSON.stringify({ error: 'HERMES_UNREACHABLE' }), contentType: 'application/json' },
+        listRes: { status: 200, body: JSON.stringify({ servers: [] }), contentType: 'application/json' },
+        requestBody: { servers: { github: { url: 'https://mcp.example.invalid' } } },
+        expectedStatus: 502,
+      },
+      {
+        label: 'whole-map replace when GET /api/config returns unparseable JSON',
+        cfgRes: { status: 200, body: '{broken', contentType: 'application/json' },
+        listRes: { status: 200, body: JSON.stringify({ servers: [] }), contentType: 'application/json' },
+        requestBody: { servers: { github: { url: 'https://mcp.example.invalid' } } },
+        expectedStatus: 502,
+      },
+    ];
+
+    for (const sc of scenarios) {
+      const upstreamCalls: Array<{ path: string; method: string }> = [];
+      const { app, db } = makeExtensionsTestApp({ ip: '10.0.0.5' }, async (_cfg, path, init) => {
+        upstreamCalls.push({ path, method: init?.method || 'GET' });
+        if (path === '/api/config') return sc.cfgRes;
+        if (path === '/api/mcp/servers' && (init?.method || 'GET') === 'GET') return sc.listRes;
+        return { status: 200, body: JSON.stringify({ ok: true }), contentType: 'application/json' };
+      });
+
+      const res = await app.request('/api/agent/mcp/servers', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(sc.requestBody),
+      });
+      expect(res.status, sc.label).toBe(sc.expectedStatus);
+      expect(
+        upstreamCalls.some((c) => c.path === '/api/mcp/servers' && c.method === 'PUT'),
+        `upstream PUT /api/mcp/servers must NOT be called for: ${sc.label}`
+      ).toBe(false);
+      db.close();
+    }
+  });
 });

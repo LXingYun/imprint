@@ -234,6 +234,7 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
     const res = await deps.hermesProxy(deps.config, '/api/profiles', {
       method: 'POST',
       body: JSON.stringify(payload),
+      contentType: 'application/json',
     });
     return forwardHermesJson(c, res, sanitizeProfileCreateResponse);
   });
@@ -264,6 +265,7 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
         {
           method: 'PUT',
           body: JSON.stringify({ description: parsed.data.description }),
+          contentType: 'application/json',
         }
       );
       if (descRes.status < 200 || descRes.status >= 300) {
@@ -295,6 +297,7 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
         {
           method: 'PUT',
           body: JSON.stringify({ provider, model: parsed.data.model }),
+          contentType: 'application/json',
         }
       );
       if (modelRes.status < 200 || modelRes.status >= 300) {
@@ -368,6 +371,7 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
       {
         method: 'PUT',
         body: JSON.stringify({ content: parsed.data.content }),
+        contentType: 'application/json',
       }
     );
     return forwardHermesJson(c, res);
@@ -408,6 +412,7 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
     const res = await deps.hermesProxy(deps.config, `/api/config${qs}`, {
       method: 'PUT',
       body: JSON.stringify({ config: { memory: parsed.data } }),
+      contentType: 'application/json',
     });
     return forwardHermesJson(c, res);
   });
@@ -491,17 +496,20 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
     let writeRes = await deps.hermesProxy(deps.config, '/api/fs/write-text', {
       method: 'POST',
       body: JSON.stringify({ path: targetPath, content: parsed.data.content }),
+      contentType: 'application/json',
     });
 
     if (writeRes.status === 400 && /parent directory/i.test(writeRes.body)) {
       const mkdirRes = await deps.hermesProxy(deps.config, '/api/files/mkdir', {
         method: 'POST',
         body: JSON.stringify({ path: memoriesDir }),
+        contentType: 'application/json',
       });
       if (mkdirRes.status >= 200 && mkdirRes.status < 300) {
         writeRes = await deps.hermesProxy(deps.config, '/api/fs/write-text', {
           method: 'POST',
           body: JSON.stringify({ path: targetPath, content: parsed.data.content }),
+          contentType: 'application/json',
         });
       }
     }
@@ -546,6 +554,7 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
       {
         method: 'POST',
         body: JSON.stringify({ target: upstreamTarget }),
+        contentType: 'application/json',
       }
     );
     return forwardHermesJson(c, res, sanitizeMemoryResetResponse);
@@ -578,6 +587,7 @@ export function registerMemoryRoutes(app: WorkbenchApp, deps: WorkbenchRouteDeps
     const res = await deps.hermesProxy(deps.config, `/api/curator/paused${qs}`, {
       method: 'PUT',
       body: JSON.stringify({ paused: parsed.data.paused }),
+      contentType: 'application/json',
     });
     return forwardHermesJson(c, res, sanitizeCuratorPausedResponse);
   });

@@ -1135,4 +1135,51 @@ describe('Settings Slice 4: Messaging platforms, pairing, and gateway-safe webho
 
     db.close();
   });
+
+  it('enforces QQBot confirm guard when PUT /api/agent/messaging/platforms/:id modifies or clears QQ_* env keys even on non-qqbot platform IDs', async () => {
+    const { app, db, calls } = makeSettingsTestApp({ ip: '10.0.0.5' }, async () => ({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true }),
+    }));
+
+    // 1. Modifying QQ_* via env on non-qqbot platform without confirmPlatform -> 400
+    const blockedEnv = await app.request('/api/agent/messaging/platforms/telegram', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ env: { QQ_CLIENT_SECRET: 'new-qq-secret' } }),
+    });
+    expect(blockedEnv.status).toBe(400);
+    expect((await blockedEnv.json() as { error: string }).error).toBe('QQBOT_CONFIRM_REQUIRED');
+
+    // 2. Clearing QQ_* via clear_env on non-qqbot platform without confirmPlatform -> 400
+    const blockedClear = await app.request('/api/agent/messaging/platforms/telegram', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clear_env: ['QQ_APP_ID'] }),
+    });
+    expect(blockedClear.status).toBe(400);
+    expect((await blockedClear.json() as { error: string }).error).toBe('QQBOT_CONFIRM_REQUIRED');
+
+    // Neither blocked call reached Hermes
+    expect(calls).toEqual([]);
+
+    // 3. Same requests WITH confirmPlatform: "qqbot" succeed
+    const okEnv = await app.request('/api/agent/messaging/platforms/telegram', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ env: { QQ_CLIENT_SECRET: 'new-qq-secret' }, confirmPlatform: 'qqbot' }),
+    });
+    expect(okEnv.status).toBe(200);
+
+    const okClear = await app.request('/api/agent/messaging/platforms/telegram', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clear_env: ['QQ_APP_ID'], confirmPlatform: 'qqbot' }),
+    });
+    expect(okClear.status).toBe(200);
+    expect(calls).toHaveLength(2);
+
+    db.close();
+  });
 });

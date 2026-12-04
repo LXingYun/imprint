@@ -517,11 +517,16 @@ export function registerSettingsRoutes(app: WorkbenchApp, deps: WorkbenchRouteDe
     }
     const data = parsed.data;
 
-    if (isQqbotTarget(id) && !hasQqbotConfirmation(data.confirmPlatform, data.confirmName)) {
+    const touchesQqbot =
+      isQqbotTarget(id) ||
+      Object.keys(data.env ?? {}).some((key) => isQqbotTarget(key)) ||
+      (data.clear_env ?? []).some((key) => isQqbotTarget(key));
+
+    if (touchesQqbot && !hasQqbotConfirmation(data.confirmPlatform, data.confirmName)) {
       return c.json(
         {
           error: 'QQBOT_CONFIRM_REQUIRED',
-          message: 'Modifying qqbot platform requires confirmPlatform: "qqbot"',
+          message: 'Modifying qqbot platform or QQ_* credentials requires confirmPlatform: "qqbot"',
         },
         400
       );

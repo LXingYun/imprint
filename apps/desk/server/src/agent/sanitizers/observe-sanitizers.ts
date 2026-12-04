@@ -1,3 +1,7 @@
+import { redactSecretText, stripAnsi, stripHostPaths } from '../workbench-sanitizers.js';
+
+export { stripAnsi };
+
 export const ALLOWED_ANALYTICS_DAYS = new Set<number>([7, 30, 90]);
 
 export interface AnalyticsTotals {
@@ -234,17 +238,6 @@ export interface SanitizedLogsResponse {
   limit: number;
 }
 
-const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
-const HERMES_SESSION_TOKEN_RE =
-  /(X-Hermes-Session-Token\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
-const AUTH_HEADER_RE =
-  /(Authorization\s*[:=]\s*)(?!\[REDACTED\])(?:(?:Bearer|Basic|Token)\s+)?(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
-const BEARER_TOKEN_RE =
-  /\bBearer\s+(?!\[REDACTED\])(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
-const SK_TOKEN_RE = /\bsk-[A-Za-z0-9_-]{8,}/g;
-const SECRET_KV_RE =
-  /(["']?(?:(?:[a-z0-9_-]+_)?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|password|passwd)|\btoken)["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"]*"|'[^']*'|[^\s&,;}\]]+)/gi;
-
 export function isAllowedLogFile(value: string): value is AllowedLogFile {
   return ALLOWED_LOG_FILE_SET.has(value);
 }
@@ -253,18 +246,8 @@ export function isAllowedLogLevel(value: string): value is AllowedLogLevel {
   return ALLOWED_LOG_LEVEL_SET.has(value);
 }
 
-export function stripAnsi(input: string): string {
-  return input.replace(ANSI_ESCAPE_RE, '');
-}
-
 export function redactLogLine(line: string): string {
-  let clean = stripAnsi(line);
-  clean = clean.replace(HERMES_SESSION_TOKEN_RE, '$1[REDACTED]');
-  clean = clean.replace(AUTH_HEADER_RE, '$1[REDACTED]');
-  clean = clean.replace(BEARER_TOKEN_RE, 'Bearer [REDACTED]');
-  clean = clean.replace(SK_TOKEN_RE, '[REDACTED]');
-  clean = clean.replace(SECRET_KV_RE, '$1[REDACTED]');
-  return clean;
+  return stripHostPaths(redactSecretText(line));
 }
 
 export function redactLogLines(rawLines: unknown): string[] {
