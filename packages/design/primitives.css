@@ -91,6 +91,17 @@ textarea::placeholder {
   transition: background-color 0.24s ease, color 0.22s ease;
 }
 
+/* Recessed darkroom panel for logs, cron output, diagnostics, and charts */
+.inst-panel {
+  background: var(--inst-bg);
+  color: var(--inst-ink);
+  border: 1px solid var(--rule);
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.55;
+  transition: background-color 0.24s ease, border-color 0.24s ease, color 0.22s ease;
+}
+
 /* Precision instrument motion damping */
 .inst-needle {
   transition: transform 0.42s cubic-bezier(0.16, 1, 0.3, 1);
@@ -170,6 +181,37 @@ textarea::placeholder {
 .pub-btn-ghost[data-active="true"] {
   border-color: var(--signal);
   color: var(--signal);
+}
+
+.pub-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--signal-tint);
+  color: var(--signal);
+  border: 1px solid var(--signal);
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 32px;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.09s ease;
+}
+
+.pub-btn-danger:hover {
+  opacity: 0.9;
+}
+
+.pub-btn-danger:active {
+  transform: translateY(1px) scale(0.975);
+}
+
+.pub-btn-danger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
 }
 
 /* Uniform square precision icon buttons (explicit 8px padding for clean craft floor) */
@@ -518,6 +560,7 @@ textarea::placeholder {
   .dir-arrow,
   .pub-btn-primary,
   .pub-btn-ghost,
+  .pub-btn-danger,
   .pub-btn-icon,
   .pub-btn-icon-sm {
     transition-property: color, background-color, border-color, opacity;
@@ -526,6 +569,7 @@ textarea::placeholder {
   .dir-row:hover .dir-arrow,
   .pub-btn-primary:active,
   .pub-btn-ghost:active,
+  .pub-btn-danger:active,
   .pub-btn-icon:active,
   .pub-btn-icon-sm:active {
     transform: none;

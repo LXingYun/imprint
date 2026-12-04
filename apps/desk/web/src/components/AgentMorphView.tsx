@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type {
   AgentModelSnapshot,
@@ -25,6 +25,7 @@ import { AgentComposer } from './agent/AgentComposer';
 import { AgentManageModal } from './agent/AgentManageModal';
 import { AgentLiveHud } from './agent/AgentLiveHud';
 import { AgentMessageList } from './agent/AgentMessageList';
+import type { WorkbenchDomain } from './agent/workbench/types';
 
 interface AgentMorphViewProps {
   agentName: string;
@@ -32,6 +33,12 @@ interface AgentMorphViewProps {
   onConsumeInitialPrompt: () => void;
   onBackToDesk: () => void;
   onToast: (msg: string) => void;
+  isActiveTab?: boolean;
+  onGeneratingChange?: (generating: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onOpenWorkbenchTab?: (domain: WorkbenchDomain, subTab?: string) => void;
+  pendingInsertText?: string;
+  onConsumePendingInsert?: () => void;
 }
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -129,6 +136,11 @@ export function AgentMorphView({
   onConsumeInitialPrompt,
   onBackToDesk,
   onToast,
+  isActiveTab = true,
+  onGeneratingChange,
+  onDirtyChange,
+  pendingInsertText,
+  onConsumePendingInsert,
 }: AgentMorphViewProps) {
   const [sessions, setSessions] = useState<HermesSessionSummary[]>([]);
   const [sessionFilter, setSessionFilter] = useState('');
@@ -186,6 +198,8 @@ export function AgentMorphView({
   const cwdWrapperRef = useRef<HTMLDivElement | null>(null);
   const lastEscTimeRef = useRef<number>(0);
   const stickToBottomRef = useRef(true);
+  const savedScrollTopRef = useRef<number>(0);
+  const wasActiveTabRef = useRef<boolean>(isActiveTab);
   const composerPopoverOpenRef = useRef(false);
   const pendingPrefsRef = useRef<{ model?: string; reasoning?: ReasoningEffort; yolo?: boolean; cwd?: string }>({});
   const sourceFilterRef = useRef<SessionSourceFilter>(sourceFilter);
@@ -284,8 +298,53 @@ export function AgentMorphView({
     void loadEmptyCount();
   }, [loadModelConfig, loadWorkspaces, loadEmptyCount]);
 
-  // IME-safe, layered Escape handling (Popovers/Modal -> CWD -> Rewind -> Drawer -> Confirm -> Draft Guard -> Desk)
+  // Sync live generation & draft state upward to workbench shell
   useEffect(() => {
+    onGeneratingChange?.(isGenerating);
+  }, [isGenerating, onGeneratingChange]);
+
+  useEffect(() => {
+    onDirtyChange?.(input.trim().length > 0 || attachments.length > 0);
+  }, [input, attachments.length, onDirtyChange]);
+
+  // Consume external insert-to-chat text (e.g., skill slash command or @path from another workbench tab)
+  useEffect(() => {
+    if (!pendingInsertText) return;
+    setInput((prev) => `${prev ? `${prev.trimEnd()} ` : ''}${pendingInsertText}`);
+    onConsumePendingInsert?.();
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, [pendingInsertText, onConsumePendingInsert]);
+
+  // Preserve exact message scroll position across CSS keep-alive tab switches
+  useLayoutEffect(() => {
+    const wasActive = wasActiveTabRef.current;
+    wasActiveTabRef.current = isActiveTab;
+    if (!wasActive && isActiveTab) {
+      const el = scrollRef.current;
+      if (el) {
+        el.scrollTop = stickToBottomRef.current ? el.scrollHeight : savedScrollTopRef.current;
+      }
+    }
+  }, [isActiveTab]);
+
+  const requestBackToDesk = useCallback(() => {
+    if (input.trim().length > 0 || attachments.length > 0 || isGenerating) {
+      const now = Date.now();
+      if (now - lastEscTimeRef.current < 2500) {
+        lastEscTimeRef.current = 0;
+        onBackToDesk();
+        return;
+      }
+      lastEscTimeRef.current = now;
+      onToast(isGenerating ? '正在生成回复，再点一次确认返回导航' : '有未发送草稿，再点一次确认返回导航');
+      return;
+    }
+    onBackToDesk();
+  }, [input, attachments.length, isGenerating, onBackToDesk, onToast]);
+
+  // IME-safe, layered Escape handling (only active when Chat tab is visible!)
+  useEffect(() => {
+    if (!isActiveTab) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (e.isComposing || e.keyCode === 229) return;
@@ -325,7 +384,7 @@ export function AgentMorphView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showManageModal, cwdPopoverOpen, rewindTarget, sidebarOpenMobile, confirmDeleteSid, input, attachments.length, isGenerating, onBackToDesk, onToast]);
+  }, [isActiveTab, showManageModal, cwdPopoverOpen, rewindTarget, sidebarOpenMobile, confirmDeleteSid, input, attachments.length, isGenerating, onBackToDesk, onToast]);
 
   const scrollToBottom = useCallback((force = false) => {
     if (!force && !stickToBottomRef.current) return;
@@ -341,7 +400,8 @@ export function AgentMorphView({
 
   const handleMessageScroll = () => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || !isActiveTab) return;
+    savedScrollTopRef.current = el.scrollTop;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
     stickToBottomRef.current = nearBottom;
     setShowScrollDown(!nearBottom && messages.length > 0);
@@ -1720,7 +1780,7 @@ export function AgentMorphView({
         onCleanEmptySessions={handleCleanEmptySessions}
         onSelectSession={(s) => void handleSelectSession(s)}
         onNewChat={handleNewChat}
-        onBackToDesk={onBackToDesk}
+        onBackToDesk={requestBackToDesk}
         onCloseMobile={() => setSidebarOpenMobile(false)}
         onRenameSession={handleRenameSession}
         onTogglePinSession={handleTogglePinSession}
@@ -1746,7 +1806,7 @@ export function AgentMorphView({
             </button>
             <button
               type="button"
-              onClick={onBackToDesk}
+              onClick={requestBackToDesk}
               className="lg:hidden pub-btn-ghost f-mono"
               style={{ minHeight: '28px' }}
             >

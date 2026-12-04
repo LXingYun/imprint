@@ -17,14 +17,17 @@ import {
 import type { TelemetryHub } from './telemetry/hub.js';
 import {
   formatSessionExportMarkdown,
+  proxyHermesRaw,
   proxyHermesRest,
   safeJsonParse,
   sanitizeAgentModelSnapshot,
   sanitizeExtensionsSnapshot,
   sanitizeSkillsList,
   sanitizeWorkspacesSnapshot,
+  type HermesRawProxyFn,
   type HermesRestProxyFn,
 } from './agent/hermes-proxy.js';
+import { registerAgentWorkbenchRoutes } from './agent/workbench-routes.js';
 import { IconCacheResolver } from './icons/resolver.js';
 
 const ADAPTER_TYPES: [AdapterType, ...AdapterType[]] = [
@@ -159,11 +162,13 @@ export interface AppDependencies {
   rateLimiter?: UnlockRateLimiter;
   getRemoteAddress?: (c: { env?: { incoming?: IncomingMessage } }) => string | undefined;
   hermesRestProxy?: HermesRestProxyFn;
+  hermesRawProxy?: HermesRawProxyFn;
 }
 
 export function createApp(deps: AppDependencies) {
   const { config, db, telemetry } = deps;
   const hermesRest = deps.hermesRestProxy ?? proxyHermesRest;
+  const hermesRaw = deps.hermesRawProxy ?? proxyHermesRaw;
   const rateLimiter = deps.rateLimiter ?? new UnlockRateLimiter(10, 15 * 60 * 1000);
   const iconResolver = new IconCacheResolver(config.dataDir);
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
@@ -689,6 +694,9 @@ export function createApp(deps: AppDependencies) {
     });
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
+
+  // Workbench domain allowlisted routes (all under /api/agent* requireUnlocked gate)
+  registerAgentWorkbenchRoutes(app, { config, hermesProxy: hermesRest, hermesRawProxy: hermesRaw });
 
   // Production static SPA serving
   if (existsSync(config.webDistDir)) {

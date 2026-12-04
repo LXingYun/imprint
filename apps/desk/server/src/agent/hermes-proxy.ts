@@ -5,6 +5,13 @@ import type { AppConfig } from '../config.js';
 import { readHermesToken } from '../config.js';
 import { resolveAuthContext } from '../middleware/auth.js';
 
+export interface HermesRestInit {
+  method?: string;
+  body?: string;
+  contentType?: string;
+  timeoutMs?: number;
+}
+
 export interface HermesRestResult {
   status: number;
   body: string;
@@ -14,8 +21,29 @@ export interface HermesRestResult {
 export type HermesRestProxyFn = (
   config: AppConfig,
   pathAndQuery: string,
-  init?: { method?: string; body?: string; contentType?: string }
+  init?: HermesRestInit
 ) => Promise<HermesRestResult>;
+
+export interface HermesRawInit {
+  method?: string;
+  body?: FormData | Uint8Array | ArrayBuffer | string;
+  contentType?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+}
+
+export interface HermesRawResult {
+  status: number;
+  headers: Record<string, string>;
+  body: ArrayBuffer | ReadableStream<Uint8Array> | Buffer;
+  contentType: string;
+}
+
+export type HermesRawProxyFn = (
+  config: AppConfig,
+  pathAndQuery: string,
+  init?: HermesRawInit
+) => Promise<HermesRawResult>;
 
 export interface SanitizedModelOption {
   id: string;
@@ -363,7 +391,7 @@ export function formatSessionExportMarkdown(rawBody: string, contentType: string
 export async function proxyHermesRest(
   config: AppConfig,
   pathAndQuery: string,
-  init: { method?: string; body?: string; contentType?: string } = {}
+  init: HermesRestInit = {}
 ): Promise<HermesRestResult> {
   if (!config.hermesUrl) {
     return { status: 503, body: JSON.stringify({ error: 'HERMES_NOT_CONFIGURED' }), contentType: 'application/json' };
@@ -372,13 +400,14 @@ export async function proxyHermesRest(
   const headers: Record<string, string> = {};
   if (token) headers['X-Hermes-Session-Token'] = token;
   if (init.contentType) headers['Content-Type'] = init.contentType;
+  const timeoutMs = init.timeoutMs && init.timeoutMs > 0 ? init.timeoutMs : 15_000;
 
   try {
     const res = await fetch(`${config.hermesUrl}${pathAndQuery}`, {
       method: init.method || 'GET',
       headers,
       body: init.body,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     return {
@@ -390,6 +419,64 @@ export async function proxyHermesRest(
     return {
       status: 502,
       body: JSON.stringify({ error: 'HERMES_UNREACHABLE', detail: String(err) }),
+      contentType: 'application/json',
+    };
+  }
+}
+
+export async function proxyHermesRaw(
+  config: AppConfig,
+  pathAndQuery: string,
+  init: HermesRawInit = {}
+): Promise<HermesRawResult> {
+  if (!config.hermesUrl) {
+    return {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+      body: Buffer.from(JSON.stringify({ error: 'HERMES_NOT_CONFIGURED' })),
+      contentType: 'application/json',
+    };
+  }
+  const token = readHermesToken(config);
+  const headers: Record<string, string> = { ...(init.headers || {}) };
+  if (token) headers['X-Hermes-Session-Token'] = token;
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+  if (init.contentType && !isFormData) {
+    headers['Content-Type'] = init.contentType;
+  }
+  const timeoutMs = init.timeoutMs && init.timeoutMs > 0 ? init.timeoutMs : 30_000;
+  let requestBody: BodyInit | undefined;
+  if (init.body instanceof Uint8Array) {
+    const copy = new Uint8Array(init.body.byteLength);
+    copy.set(init.body);
+    requestBody = copy.buffer;
+  } else {
+    requestBody = init.body;
+  }
+
+  try {
+    const res = await fetch(`${config.hermesUrl}${pathAndQuery}`, {
+      method: init.method || 'GET',
+      headers,
+      body: requestBody,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const resHeaders: Record<string, string> = {};
+    res.headers.forEach((value, key) => {
+      resHeaders[key.toLowerCase()] = value;
+    });
+    const body = await res.arrayBuffer();
+    return {
+      status: res.status,
+      headers: resHeaders,
+      body,
+      contentType: resHeaders['content-type'] || 'application/octet-stream',
+    };
+  } catch (err) {
+    return {
+      status: 502,
+      headers: { 'content-type': 'application/json' },
+      body: Buffer.from(JSON.stringify({ error: 'HERMES_UNREACHABLE', detail: String(err) })),
       contentType: 'application/json',
     };
   }
