@@ -58,6 +58,8 @@ describe('Files Sanitizers — Sensitive Path & Traversal Guard', () => {
       '..\\secret.txt',
       '/home/testuser/.ssh',
       '/home/testuser/.ssh/config',
+      '/home/testuser/.ssh-backups',
+      '/home/testuser/.ssh-backups/backup.tar',
       '/home/testuser/.SSH/known_hosts',
       '/home/testuser/.env',
       '/home/testuser/app/.env.local',

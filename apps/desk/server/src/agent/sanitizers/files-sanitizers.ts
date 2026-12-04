@@ -76,7 +76,7 @@ export function isSensitiveSegment(segment: string): boolean {
   if (!trimmed) return false;
   const lower = trimmed.toLowerCase();
 
-  if (lower === '.ssh') return true;
+  if (/^\.ssh(?:$|[._-])/.test(lower)) return true;
   if (ENV_SEGMENT_RE.test(lower)) return true;
   if (lower.includes('hermes-dashboard.token')) return true;
   if (lower.includes('unlock-passphrase')) return true;
