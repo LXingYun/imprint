@@ -17,14 +17,18 @@ import {
 import type { TelemetryHub } from './telemetry/hub.js';
 import {
   formatSessionExportMarkdown,
+  proxyHermesRaw,
   proxyHermesRest,
   safeJsonParse,
   sanitizeAgentModelSnapshot,
   sanitizeExtensionsSnapshot,
   sanitizeSkillsList,
   sanitizeWorkspacesSnapshot,
+  type HermesRawProxyFn,
   type HermesRestProxyFn,
 } from './agent/hermes-proxy.js';
+import { registerAgentWorkbenchRoutes } from './agent/workbench-routes.js';
+import { isQqbotTarget, validateQqbotConfirm } from './agent/workbench-sanitizers.js';
 import { IconCacheResolver } from './icons/resolver.js';
 
 const ADAPTER_TYPES: [AdapterType, ...AdapterType[]] = [
@@ -152,6 +156,11 @@ const agentToggleBoolSchema = z.object({
   enabled: z.boolean(),
 });
 
+const agentPluginToggleSchema = z.object({
+  enabled: z.boolean(),
+  confirmName: z.string().max(64).optional(),
+});
+
 export interface AppDependencies {
   config: AppConfig;
   db: DeskDatabase;
@@ -159,11 +168,13 @@ export interface AppDependencies {
   rateLimiter?: UnlockRateLimiter;
   getRemoteAddress?: (c: { env?: { incoming?: IncomingMessage } }) => string | undefined;
   hermesRestProxy?: HermesRestProxyFn;
+  hermesRawProxy?: HermesRawProxyFn;
 }
 
 export function createApp(deps: AppDependencies) {
   const { config, db, telemetry } = deps;
   const hermesRest = deps.hermesRestProxy ?? proxyHermesRest;
+  const hermesRaw = deps.hermesRawProxy ?? proxyHermesRaw;
   const rateLimiter = deps.rateLimiter ?? new UnlockRateLimiter(10, 15 * 60 * 1000);
   const iconResolver = new IconCacheResolver(config.dataDir);
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
@@ -655,8 +666,11 @@ export function createApp(deps: AppDependencies) {
   app.post('/api/agent/plugins/:name/toggle', async (c) => {
     const rawName = c.req.param('name');
     if (!agentNameParamRegex.test(rawName)) return c.json({ error: 'INVALID_NAME' }, 400);
-    const parsed = agentToggleBoolSchema.safeParse(await c.req.json().catch(() => null));
+    const parsed = agentPluginToggleSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    if (!parsed.data.enabled && isQqbotTarget(rawName) && !validateQqbotConfirm(parsed.data.confirmName, 'qqbot')) {
+      return c.json({ error: 'QQBOT_CONFIRM_REQUIRED' }, 400);
+    }
     const action = parsed.data.enabled ? 'enable' : 'disable';
     const r = await hermesRest(config, `/api/dashboard/agent-plugins/${encodeURIComponent(rawName)}/${action}`, {
       method: 'POST',
@@ -689,6 +703,9 @@ export function createApp(deps: AppDependencies) {
     });
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
+
+  // Workbench domain allowlisted routes (all under /api/agent* requireUnlocked gate)
+  registerAgentWorkbenchRoutes(app, { config, hermesProxy: hermesRest, hermesRawProxy: hermesRaw });
 
   // Production static SPA serving
   if (existsSync(config.webDistDir)) {
