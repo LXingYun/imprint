@@ -301,13 +301,18 @@ export class TelemetryHub {
       return;
     }
     const headers = { 'X-API-KEY': moviepilotToken, Authorization: `Bearer ${moviepilotToken}` };
+    const qs = `?apikey=${encodeURIComponent(moviepilotToken)}`;
     const [subRes, statRes] = await Promise.all([
-      fetchJson(`${moviepilotUrl}/api/v1/subscribe/`, { headers }),
-      fetchJson(`${moviepilotUrl}/api/v1/dashboard/statistic`, { headers }),
+      fetchJson(`${moviepilotUrl}/api/v1/subscribe/${qs}`, { headers }),
+      fetchJson(`${moviepilotUrl}/api/v1/dashboard/statistic${qs}`, { headers }),
     ]);
     if (subRes.ok || statRes.ok) {
-      const subs = Array.isArray(subRes.data) ? subRes.data.length : null;
-      const stat = (statRes.data && typeof statRes.data === 'object' ? statRes.data : {}) as Record<string, unknown>;
+      const subRaw = subRes.data && typeof subRes.data === 'object' && !Array.isArray(subRes.data)
+        ? (subRes.data as Record<string, unknown>).data
+        : subRes.data;
+      const subs = Array.isArray(subRaw) ? subRaw.length : null;
+      const statOuter = (statRes.data && typeof statRes.data === 'object' ? statRes.data : {}) as Record<string, unknown>;
+      const stat = (statOuter.data && typeof statOuter.data === 'object' ? statOuter.data : statOuter) as Record<string, unknown>;
       const items = [];
       if (subs !== null) items.push({ label: '订阅', value: String(subs) });
       if (stat.movie_count !== undefined) items.push({ label: '电影', value: formatCompactCount(Number(stat.movie_count)) });
@@ -318,7 +323,7 @@ export class TelemetryHub {
       }
       this.adapterCache.set('moviepilot', {
         status: 'ok',
-        latencyMs: subRes.latencyMs,
+        latencyMs: statRes.latencyMs || subRes.latencyMs,
         updatedAt: Date.now(),
         items,
       });
@@ -502,14 +507,23 @@ export class TelemetryHub {
       if (res.ok && res.data && typeof res.data === 'object') {
         const d = ((res.data as Record<string, unknown>).data ?? {}) as Record<string, unknown>;
         const quota = Number(d.quota ?? 0);
+        const usedQuota = Number(d.used_quota ?? 0);
         const reqs = Number(d.request_count ?? 0);
-        const usd = (quota / 500_000).toFixed(2);
+        const formatUsd = (q: number) => {
+          const val = q / 500_000;
+          if (val >= 10_000) return `$${(val / 1000).toFixed(1)}k`;
+          if (val >= 1_000) return `$${Math.round(val)}`;
+          return `$${val.toFixed(2)}`;
+        };
+        const isUnlimited = quota >= 500_000_000_000; // >= $1,000,000 admin pool
         this.adapterCache.set('newapi', {
           status: 'ok',
           latencyMs: res.latencyMs,
           updatedAt: Date.now(),
           items: [
-            { label: '余额', value: `$${usd}`, accent: 'ok' },
+            isUnlimited
+              ? { label: '已用', value: formatUsd(usedQuota), accent: 'ok' }
+              : { label: '余额', value: formatUsd(quota), accent: 'ok' },
             { label: '请求', value: formatCompactCount(reqs) },
           ],
         });
