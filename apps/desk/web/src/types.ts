@@ -258,3 +258,118 @@ export interface PendingAttachment {
   remotePath?: string;
   refText?: string;
 }
+
+export interface AgentWorkspaceEntry {
+  name: string;
+  path: string;
+}
+
+export interface AgentWorkspacesSnapshot {
+  defaultCwd: string;
+  home: string;
+  projects: AgentWorkspaceEntry[];
+  repos: AgentWorkspaceEntry[];
+}
+
+export interface PathCompletionItem {
+  text: string;
+  display: string;
+  meta: string;
+  kind?: string;
+}
+
+export interface ToolRun {
+  id: string;
+  name: string;
+  preview: string;
+  done: boolean;
+  generating?: boolean;
+  startedAt: number;
+  elapsedMs?: number;
+}
+
+export interface SubagentRun {
+  id: string;
+  label: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
+  latestStep: string;
+  thinking?: string;
+  startedAt: number;
+  elapsedMs?: number;
+}
+
+export interface TodoItem {
+  id?: string;
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled' | string;
+}
+
+export interface GoalControlSnapshot {
+  status: string;
+  title?: string;
+  turns_used?: number;
+  max_turns?: number;
+  subgoals?: unknown[];
+}
+
+export interface LoopControlSnapshot {
+  status: string;
+  prompt?: string;
+  interval_s?: number;
+  next_due_at?: number;
+}
+
+export interface SessionControlState {
+  goal: GoalControlSnapshot | null;
+  loop: LoopControlSnapshot | null;
+}
+
+export interface QueuedMessageItem {
+  id: string;
+  text: string;
+}
+
+export interface BackgroundTaskItem {
+  taskId: string;
+  text: string;
+  startedAt: number;
+}
+
+export interface ClarifyQuestionItem {
+  qid: string;
+  question: string;
+  choices?: string[];
+  multiSelect?: boolean;
+}
+
+export interface ServerInteractionRequest {
+  id: string;
+  method: string;
+  command?: string;
+  description?: string;
+  question?: string;
+  choices?: string[];
+  questions?: ClarifyQuestionItem[];
+  envVar?: string;
+  prompt?: string;
+  backend?: string;
+  displayName?: string;
+  site?: string;
+  hint?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  reasoning?: string;
+  tools?: ToolRun[];
+  subagents?: SubagentRun[];
+  images?: string[];
+  streaming?: boolean;
+  steered?: boolean;
+  variant?: 'default' | 'slash' | 'btw' | 'bg' | 'error';
+  btwQuestion?: string;
+  userOrdinal?: number;
+  retryText?: string;
+}

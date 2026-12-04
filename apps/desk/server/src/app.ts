@@ -22,6 +22,7 @@ import {
   sanitizeAgentModelSnapshot,
   sanitizeExtensionsSnapshot,
   sanitizeSkillsList,
+  sanitizeWorkspacesSnapshot,
   type HermesRestProxyFn,
 } from './agent/hermes-proxy.js';
 import { IconCacheResolver } from './icons/resolver.js';
@@ -111,9 +112,15 @@ const backupImportSchema = z.object({
 const agentNameParamRegex = /^[a-zA-Z0-9._:@-]{1,120}$/;
 const agentSourceFilterRegex = /^[a-zA-Z0-9_,-]{1,120}$/;
 
-const agentRenameSessionSchema = z.object({
-  title: z.string().trim().min(1).max(160),
-});
+const agentPatchSessionSchema = z
+  .object({
+    title: z.string().trim().min(1).max(160).optional(),
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+  })
+  .refine((v) => v.title !== undefined || v.pinned !== undefined || v.archived !== undefined, {
+    message: '至少提供一个可修改字段',
+  });
 
 const agentModelDefaultSchema = z.object({
   model: z.string().trim().min(1).max(160),
@@ -447,11 +454,19 @@ export function createApp(deps: AppDependencies) {
     const source = (c.req.query('source') || '').trim();
     const sources = (c.req.query('sources') || '').trim();
     const excludeSources = (c.req.query('exclude_sources') || '').trim();
+    const rawArchived = (c.req.query('archived') || '').trim();
+    const archived =
+      rawArchived === 'true'
+        ? 'only'
+        : rawArchived === 'false'
+          ? 'exclude'
+          : rawArchived;
 
     if (
       (source && !agentSourceFilterRegex.test(source)) ||
       (sources && !agentSourceFilterRegex.test(sources)) ||
-      (excludeSources && !agentSourceFilterRegex.test(excludeSources))
+      (excludeSources && !agentSourceFilterRegex.test(excludeSources)) ||
+      (archived && archived !== 'exclude' && archived !== 'only' && archived !== 'include')
     ) {
       return c.json({ error: 'INVALID_SOURCE_FILTER' }, 400);
     }
@@ -466,9 +481,20 @@ export function createApp(deps: AppDependencies) {
       if (source) qs.set('source', source);
       if (sources) qs.set('sources', sources);
       if (excludeSources) qs.set('exclude_sources', excludeSources);
+      if (archived) qs.set('archived', archived);
       path = `/api/sessions?${qs.toString()}`;
     }
     const r = await hermesRest(config, path);
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.get('/api/agent/sessions/empty/count', async (c) => {
+    const r = await hermesRest(config, '/api/sessions/empty/count');
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.delete('/api/agent/sessions/empty', async (c) => {
+    const r = await hermesRest(config, '/api/sessions/empty', { method: 'DELETE' });
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
 
@@ -498,12 +524,12 @@ export function createApp(deps: AppDependencies) {
   });
 
   app.patch('/api/agent/sessions/:id', async (c) => {
-    const parsed = agentRenameSessionSchema.safeParse(await c.req.json().catch(() => null));
+    const parsed = agentPatchSessionSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
     const sid = encodeURIComponent(c.req.param('id'));
     const r = await hermesRest(config, `/api/sessions/${sid}`, {
       method: 'PATCH',
-      body: JSON.stringify({ title: parsed.data.title }),
+      body: JSON.stringify(parsed.data),
       contentType: 'application/json',
     });
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
@@ -512,6 +538,23 @@ export function createApp(deps: AppDependencies) {
   app.delete('/api/agent/sessions/:id', async (c) => {
     const sid = encodeURIComponent(c.req.param('id'));
     const r = await hermesRest(config, `/api/sessions/${sid}`, { method: 'DELETE' });
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.get('/api/agent/workspaces', async (c) => {
+    const r = await hermesRest(config, '/api/chat/workspaces');
+    if (r.status >= 400) {
+      return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+    }
+    return c.json(sanitizeWorkspacesSnapshot(safeJsonParse(r.body)));
+  });
+
+  app.get('/api/agent/media', async (c) => {
+    const mediaPath = (c.req.query('path') || '').trim();
+    if (!mediaPath || mediaPath.length > 500 || mediaPath.includes('\0')) {
+      return c.json({ error: 'INVALID_MEDIA_PATH' }, 400);
+    }
+    const r = await hermesRest(config, `/api/media?path=${encodeURIComponent(mediaPath)}`);
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
 

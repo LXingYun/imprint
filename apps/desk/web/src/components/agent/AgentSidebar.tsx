@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import type { HermesSessionSummary, SessionSourceFilter } from '../../types';
-import { DownloadIcon, EditIcon, PlusIcon, TrashIcon } from '../Icons';
+import { ArchiveIcon, DownloadIcon, EditIcon, PinIcon, PlusIcon, TrashIcon } from '../Icons';
 
 const SOURCE_TABS: Array<{ id: SessionSourceFilter; label: string }> = [
   { id: 'chat', label: '对话' },
@@ -32,16 +32,22 @@ interface AgentSidebarProps {
   activeSessionId: string | null;
   sessionFilter: string;
   sourceFilter: SessionSourceFilter;
+  showArchived: boolean;
+  emptyCount: number;
   sidebarOpenMobile: boolean;
   confirmDeleteSid: string | null;
   deletingSid: string | null;
   onChangeSessionFilter: (q: string) => void;
   onChangeSourceFilter: (src: SessionSourceFilter) => void;
+  onToggleShowArchived: () => void;
+  onCleanEmptySessions: () => Promise<void>;
   onSelectSession: (s: HermesSessionSummary) => void;
   onNewChat: () => void;
   onBackToDesk: () => void;
   onCloseMobile: () => void;
   onRenameSession: (sid: string, title: string) => Promise<void>;
+  onTogglePinSession: (s: HermesSessionSummary) => Promise<void>;
+  onToggleArchiveSession: (s: HermesSessionSummary) => Promise<void>;
   onExportSession: (s: HermesSessionSummary) => Promise<void>;
   onRequestDelete: (sid: string | null) => void;
   onConfirmDelete: (sid: string) => Promise<void>;
@@ -52,16 +58,22 @@ export function AgentSidebar({
   activeSessionId,
   sessionFilter,
   sourceFilter,
+  showArchived,
+  emptyCount,
   sidebarOpenMobile,
   confirmDeleteSid,
   deletingSid,
   onChangeSessionFilter,
   onChangeSourceFilter,
+  onToggleShowArchived,
+  onCleanEmptySessions,
   onSelectSession,
   onNewChat,
   onBackToDesk,
   onCloseMobile,
   onRenameSession,
+  onTogglePinSession,
+  onToggleArchiveSession,
   onExportSession,
   onRequestDelete,
   onConfirmDelete,
@@ -69,6 +81,17 @@ export function AgentSidebar({
   const [renamingSid, setRenamingSid] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [savingRename, setSavingRename] = useState(false);
+  const [confirmCleanEmpty, setConfirmCleanEmpty] = useState(false);
+  const [cleaningEmpty, setCleaningEmpty] = useState(false);
+
+  const sortedSessions = useMemo(() => {
+    return [...sessions].sort((a, b) => {
+      const pa = a.pinned ? 1 : 0;
+      const pb = b.pinned ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      return (b.last_active || b.started_at || 0) - (a.last_active || a.started_at || 0);
+    });
+  }, [sessions]);
 
   const startRename = (s: HermesSessionSummary) => {
     onRequestDelete(null);
@@ -128,44 +151,46 @@ export function AgentSidebar({
         type="search"
         value={sessionFilter}
         onChange={(e) => onChangeSessionFilter(e.target.value)}
-        placeholder="检索历史会话..."
+        placeholder={showArchived ? '检索归档会话...' : '检索历史会话...'}
         className="pub-input f-mono text-xs shrink-0"
         style={{ padding: '6px 9px' }}
       />
 
       {/* Compact Source Filter Pills */}
-      <div className="grid grid-cols-4 gap-1 shrink-0" role="tablist" aria-label="按来源筛选会话">
-        {SOURCE_TABS.map((t) => {
-          const active = sourceFilter === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onChangeSourceFilter(t.id)}
-              className="py-1 text-center f-mono text-xs border cursor-pointer transition-colors"
-              style={{
-                borderColor: active ? 'var(--signal)' : 'var(--rule)',
-                background: active ? 'var(--signal-tint)' : 'transparent',
-                color: active ? 'var(--signal)' : 'var(--ink-muted)',
-                fontWeight: active ? 700 : 500,
-                fontSize: '11px',
-              }}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      {!showArchived && (
+        <div className="grid grid-cols-4 gap-1 shrink-0" role="tablist" aria-label="按来源筛选会话">
+          {SOURCE_TABS.map((t) => {
+            const active = sourceFilter === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onChangeSourceFilter(t.id)}
+                className="py-1 text-center f-mono text-xs border cursor-pointer transition-colors"
+                style={{
+                  borderColor: active ? 'var(--signal)' : 'var(--rule)',
+                  background: active ? 'var(--signal-tint)' : 'transparent',
+                  color: active ? 'var(--signal)' : 'var(--ink-muted)',
+                  fontWeight: active ? 700 : 500,
+                  fontSize: '11px',
+                }}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto space-y-1 pr-1 min-h-0">
-        {sessions.length === 0 ? (
+        {sortedSessions.length === 0 ? (
           <p className="text-xs f-mono py-4 text-center m-0" style={{ color: 'var(--ink-muted)' }}>
-            当前筛选下暂无会话
+            {showArchived ? '暂无已归档会话' : '当前筛选下暂无会话'}
           </p>
         ) : (
-          sessions.map((s) => {
+          sortedSessions.map((s) => {
             const active = s.id === activeSessionId;
             const confirming = confirmDeleteSid === s.id;
             const renaming = renamingSid === s.id;
@@ -222,11 +247,18 @@ export function AgentSidebar({
                     onDoubleClick={() => startRename(s)}
                   >
                     <div className="min-w-0 flex-1">
-                      <div
-                        className="text-xs font-bold truncate"
-                        style={{ color: active ? 'var(--signal)' : 'var(--ink)' }}
-                      >
-                        {s.title || s.preview?.slice(0, 32) || '未命名会话'}
+                      <div className="flex items-center gap-1 min-w-0">
+                        {s.pinned && (
+                          <span className="shrink-0 inline-flex" style={{ color: 'var(--signal)' }} title="已置顶">
+                            <PinIcon size={11} filled />
+                          </span>
+                        )}
+                        <div
+                          className="text-xs font-bold truncate"
+                          style={{ color: active ? 'var(--signal)' : 'var(--ink)' }}
+                        >
+                          {s.title || s.preview?.slice(0, 32) || '未命名会话'}
+                        </div>
                       </div>
                       <div className="f-mono text-xs flex items-center gap-1.5 mt-0.5" style={{ color: 'var(--ink-muted)' }}>
                         <span>{formatSourceLabel(s.source)}</span>
@@ -242,13 +274,33 @@ export function AgentSidebar({
                       >
                         <button
                           type="button"
+                          aria-label={s.pinned ? '取消置顶' : '置顶会话'}
+                          title={s.pinned ? '取消置顶' : '置顶会话'}
+                          onClick={() => void onTogglePinSession(s)}
+                          className="bg-transparent border-0 p-1 cursor-pointer"
+                          style={{ color: s.pinned ? 'var(--signal)' : 'var(--ink-muted)' }}
+                        >
+                          <PinIcon size={11} filled={Boolean(s.pinned)} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={showArchived ? '取消归档' : '归档会话'}
+                          title={showArchived ? '恢复到活跃列表' : '归档会话'}
+                          onClick={() => void onToggleArchiveSession(s)}
+                          className="bg-transparent border-0 p-1 cursor-pointer"
+                          style={{ color: 'var(--ink-muted)' }}
+                        >
+                          <ArchiveIcon size={11} />
+                        </button>
+                        <button
+                          type="button"
                           aria-label="重命名会话"
                           title="重命名会话"
                           onClick={() => startRename(s)}
                           className="bg-transparent border-0 p-1 cursor-pointer"
                           style={{ color: 'var(--ink-muted)' }}
                         >
-                          <EditIcon size={12} />
+                          <EditIcon size={11} />
                         </button>
                         <button
                           type="button"
@@ -258,7 +310,7 @@ export function AgentSidebar({
                           className="bg-transparent border-0 p-1 cursor-pointer"
                           style={{ color: 'var(--ink-muted)' }}
                         >
-                          <DownloadIcon size={12} />
+                          <DownloadIcon size={11} />
                         </button>
                         <button
                           type="button"
@@ -268,7 +320,7 @@ export function AgentSidebar({
                           className="bg-transparent border-0 p-1 cursor-pointer"
                           style={{ color: 'var(--ink-muted)' }}
                         >
-                          <TrashIcon size={12} />
+                          <TrashIcon size={11} />
                         </button>
                       </div>
                     )}
@@ -312,6 +364,70 @@ export function AgentSidebar({
               </div>
             );
           })
+        )}
+      </div>
+
+      {/* Compact Footer: Archive Toggle + Clean Empty Sessions (#9) */}
+      <div className="pt-2 border-t shrink-0 space-y-1.5" style={{ borderColor: 'var(--rule)' }}>
+        {confirmCleanEmpty ? (
+          <div
+            className="flex items-center justify-between gap-1.5 px-2 py-1.5 border text-xs f-mono"
+            style={{ borderColor: 'var(--signal)', background: 'var(--signal-tint)' }}
+          >
+            <span style={{ color: 'var(--signal)', fontSize: '11px' }}>清理 {emptyCount} 条空会话？</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={cleaningEmpty}
+                onClick={() => setConfirmCleanEmpty(false)}
+                className="pub-btn-ghost f-mono"
+                style={{ minHeight: '22px', padding: '0 6px', fontSize: '11px' }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={cleaningEmpty}
+                onClick={async () => {
+                  setCleaningEmpty(true);
+                  try {
+                    await onCleanEmptySessions();
+                    setConfirmCleanEmpty(false);
+                  } finally {
+                    setCleaningEmpty(false);
+                  }
+                }}
+                className="pub-btn-ghost f-mono"
+                style={{ minHeight: '22px', padding: '0 6px', fontSize: '11px', borderColor: 'var(--signal)', color: 'var(--signal)' }}
+              >
+                {cleaningEmpty ? '清理中' : '确认'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 text-xs f-mono">
+            <button
+              type="button"
+              onClick={onToggleShowArchived}
+              data-active={String(showArchived)}
+              className="pub-btn-ghost f-mono"
+              style={{ minHeight: '26px', padding: '1px 8px', fontSize: '11px' }}
+            >
+              <ArchiveIcon size={11} />
+              <span>{showArchived ? '返回活跃' : '归档'}</span>
+            </button>
+            {emptyCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmCleanEmpty(true)}
+                className="pub-btn-ghost f-mono"
+                style={{ minHeight: '26px', padding: '1px 8px', fontSize: '11px', color: 'var(--ink-muted)' }}
+                title="一键删除 0 消息的空会话"
+              >
+                清垃圾 ({emptyCount})
+              </button>
+            )}
+          </div>
         )}
       </div>
     </aside>

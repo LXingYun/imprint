@@ -44,6 +44,9 @@ describe('Allowlisted Hermes Agent Proxy Routes', () => {
       '/api/agent/model',
       '/api/agent/skills',
       '/api/agent/extensions',
+      '/api/agent/workspaces',
+      '/api/agent/media?path=/tmp/a.png',
+      '/api/agent/sessions/empty/count',
       '/api/agent/sessions/s1/export',
     ]) {
       const res = await app.request(url, { headers });
@@ -220,6 +223,80 @@ describe('Allowlisted Hermes Agent Proxy Routes', () => {
     const md = await expRes.text();
     expect(md).toContain('# Cluster Audit');
     expect(md).toContain('All healthy.');
+    db.close();
+  });
+
+  it('supports pin/archive session patches, empty session cleanup, workspaces, and media proxy validation', async () => {
+    const recorded: Array<{ path: string; method?: string; body?: string }> = [];
+    const { app, db } = makeAgentTestApp({ ip: '10.0.0.5' }, async (_cfg, path, init) => {
+      recorded.push({ path, method: init?.method, body: init?.body });
+      if (path === '/api/sessions/empty/count') {
+        return { status: 200, contentType: 'application/json', body: JSON.stringify({ count: 3 }) };
+      }
+      if (path === '/api/sessions/empty' && init?.method === 'DELETE') {
+        return { status: 200, contentType: 'application/json', body: JSON.stringify({ deleted: 3 }) };
+      }
+      if (path === '/api/chat/workspaces') {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            default_cwd: '/home/dev',
+            home: '/home/dev',
+            projects: [{ name: 'imprint', path: '/home/dev/imprint' }],
+            repos: ['/home/dev/tools'],
+          }),
+        };
+      }
+      if (path.startsWith('/api/media?path=')) {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data_url: 'data:image/png;base64,iVBORw0KGgo=' }),
+        };
+      }
+      return { status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) };
+    });
+
+    // Reject empty PATCH body
+    const badPatch = await app.request('/api/agent/sessions/s1', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(badPatch.status).toBe(400);
+
+    // Accept pinned + archived patch
+    const okPatch = await app.request('/api/agent/sessions/s1', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pinned: true, archived: false }),
+    });
+    expect(okPatch.status).toBe(200);
+
+    // Archived filter + empty count + empty delete
+    const archList = await app.request('/api/agent/sessions?archived=only');
+    expect(archList.status).toBe(200);
+    expect(recorded.some((r) => r.path.includes('archived=only'))).toBe(true);
+
+    const cntRes = await app.request('/api/agent/sessions/empty/count');
+    expect((await cntRes.json()).count).toBe(3);
+
+    const delEmptyRes = await app.request('/api/agent/sessions/empty', { method: 'DELETE' });
+    expect((await delEmptyRes.json()).deleted).toBe(3);
+
+    // Workspaces sanitization
+    const wsRes = await app.request('/api/agent/workspaces');
+    const wsJson = await wsRes.json();
+    expect(wsJson.defaultCwd).toBe('/home/dev');
+    expect(wsJson.projects[0]).toEqual({ name: 'imprint', path: '/home/dev/imprint' });
+    expect(wsJson.repos[0]).toEqual({ name: 'tools', path: '/home/dev/tools' });
+
+    // Media proxy validation
+    const badMedia = await app.request('/api/agent/media');
+    expect(badMedia.status).toBe(400);
+    const okMedia = await app.request('/api/agent/media?path=%2Ftmp%2Fout.png');
+    expect((await okMedia.json()).data_url).toContain('data:image/png');
     db.close();
   });
 });

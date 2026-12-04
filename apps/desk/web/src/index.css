@@ -390,6 +390,81 @@
   box-shadow: 0 -6px 28px rgba(0, 0, 0, 0.45);
 }
 
+/* Compact CWD workspace switcher chip & downward popover (#4) */
+.agent-cwd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.agent-cwd-chip:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+  background: var(--paper-alt);
+}
+
+.agent-cwd-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.agent-cwd-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 35;
+  width: 300px;
+  background: var(--paper);
+  border: 1.5px solid var(--rule-strong);
+  border-radius: 5px;
+  box-shadow: 0 8px 24px rgba(15, 16, 14, 0.16);
+  animation: pub-dialog-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="dark"] .agent-cwd-popover {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
+}
+
+/* Live HUD bar (Todo / Goal / Loop / Background tasks) */
+.agent-hud {
+  padding: 8px 0 6px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Per-message subtle editorial action buttons */
+.agent-msg-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.agent-msg-action:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+  background: var(--paper-alt);
+}
+
+.agent-msg-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* Modal backdrop & card */
 .pub-modal-backdrop {
   position: fixed;
@@ -471,6 +546,7 @@
   }
   .pub-modal-card,
   .agent-popover,
+  .agent-cwd-popover,
   .agent-scroll-pill {
     animation: pub-fade-in 0.12s ease;
   }

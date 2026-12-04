@@ -2,6 +2,7 @@ import type {
   AgentExtensionsSnapshot,
   AgentModelSnapshot,
   AgentSkillItem,
+  AgentWorkspacesSnapshot,
   BootstrapResponse,
   HermesMessageRecord,
   HermesSessionSummary,
@@ -83,15 +84,22 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
 
-  listAgentSessions: (q = '', sourceFilter: SessionSourceFilter = 'chat') => {
+  listAgentSessions: (q = '', sourceFilter: SessionSourceFilter = 'chat', archived?: boolean) => {
     const qs = new URLSearchParams({ limit: '60' });
     if (q.trim()) qs.set('q', q.trim());
-    if (sourceFilter === 'chat') {
-      qs.set('exclude_sources', 'cron');
-    } else if (sourceFilter === 'desktop') {
-      qs.set('sources', 'desktop,cli,tui,web');
-    } else if (sourceFilter === 'qqbot') {
-      qs.set('source', 'qqbot');
+    if (archived === true) {
+      qs.set('archived', 'only');
+    } else if (archived === false) {
+      qs.set('archived', 'exclude');
+    }
+    if (!archived) {
+      if (sourceFilter === 'chat') {
+        qs.set('exclude_sources', 'cron');
+      } else if (sourceFilter === 'desktop') {
+        qs.set('sources', 'desktop,cli,tui,web');
+      } else if (sourceFilter === 'qqbot') {
+        qs.set('source', 'qqbot');
+      }
     }
     return jsonFetch<{ sessions?: HermesSessionSummary[]; items?: HermesSessionSummary[] }>(
       `/api/agent/sessions?${qs.toString()}`
@@ -101,6 +109,11 @@ export const api = {
     jsonFetch<{ messages?: HermesMessageRecord[] }>(
       `/api/agent/sessions/${encodeURIComponent(sessionId)}/messages?limit=200`
     ),
+  patchAgentSession: (sessionId: string, patch: { title?: string; pinned?: boolean; archived?: boolean }) =>
+    jsonFetch<unknown>(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   renameAgentSession: (sessionId: string, title: string) =>
     jsonFetch<unknown>(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'PATCH',
@@ -108,11 +121,16 @@ export const api = {
     }),
   deleteAgentSession: (sessionId: string) =>
     jsonFetch<unknown>(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  getEmptyAgentSessionsCount: () => jsonFetch<{ count?: number }>('/api/agent/sessions/empty/count'),
+  deleteEmptyAgentSessions: () => jsonFetch<{ deleted?: number; ok?: boolean }>('/api/agent/sessions/empty', { method: 'DELETE' }),
   exportAgentSessionMarkdown: async (sessionId: string): Promise<string> => {
     const res = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}/export`, { credentials: 'include' });
     if (!res.ok) throw new Error(`导出失败 (${res.status})`);
     return res.text();
   },
+  getAgentWorkspaces: () => jsonFetch<AgentWorkspacesSnapshot>('/api/agent/workspaces'),
+  getAgentMedia: (mediaPath: string) =>
+    jsonFetch<{ data_url?: string }>(`/api/agent/media?path=${encodeURIComponent(mediaPath)}`),
 
   getAgentModel: () => jsonFetch<AgentModelSnapshot>('/api/agent/model'),
   setAgentDefaultModel: (payload: { model: string; provider?: string; reasoningEffort?: ReasoningEffort }) =>

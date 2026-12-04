@@ -73,6 +73,18 @@ export interface SanitizedExtensionsSnapshot {
   mcpServers: SanitizedMcpServerItem[];
 }
 
+export interface SanitizedWorkspaceEntry {
+  name: string;
+  path: string;
+}
+
+export interface SanitizedWorkspacesSnapshot {
+  defaultCwd: string;
+  home: string;
+  projects: SanitizedWorkspaceEntry[];
+  repos: SanitizedWorkspaceEntry[];
+}
+
 const CRITICAL_PLUGIN_NAMES = new Set(['qqbot', 'telegram', 'discord', 'whatsapp', 'slack']);
 
 export function safeJsonParse(raw: string): unknown {
@@ -291,6 +303,33 @@ export function sanitizeExtensionsSnapshot(
   }
 
   return { plugins, toolsets, mcpServers };
+}
+
+export function sanitizeWorkspacesSnapshot(raw: unknown): SanitizedWorkspacesSnapshot {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const mapEntries = (arr: unknown): SanitizedWorkspaceEntry[] => {
+    if (!Array.isArray(arr)) return [];
+    const out: SanitizedWorkspaceEntry[] = [];
+    for (const item of arr) {
+      if (typeof item === 'string' && item.trim()) {
+        const clean = item.trim();
+        out.push({ name: clean.split('/').filter(Boolean).pop() || clean, path: clean });
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const p = String(rec.path || rec.cwd || '').trim();
+        if (!p) continue;
+        const name = String(rec.name || rec.label || p.split('/').filter(Boolean).pop() || p).trim();
+        out.push({ name, path: p });
+      }
+    }
+    return out.slice(0, 40);
+  };
+  return {
+    defaultCwd: String(obj.default_cwd || obj.home || ''),
+    home: String(obj.home || ''),
+    projects: mapEntries(obj.projects),
+    repos: mapEntries(obj.repos),
+  };
 }
 
 export function formatSessionExportMarkdown(rawBody: string, contentType: string, fallbackTitle: string): string {

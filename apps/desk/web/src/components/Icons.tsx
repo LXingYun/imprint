@@ -201,3 +201,77 @@ export function SteerIcon({ size = 13 }: { size?: number }) {
     </svg>
   );
 }
+
+export function CopyIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <rect x="5.2" y="5.2" width="7.8" height="8.3" rx="1" />
+      <path d="M10.5 5.2 V3.3 a1 1 0 0 0 -1 -1 H3.8 a1 1 0 0 0 -1 1 V10 a1 1 0 0 0 1 1 H5.2" />
+    </svg>
+  );
+}
+
+export function PinIcon({ size = 12, filled = false }: { size?: number; filled?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M5.5 2.5 H10.5 L9.8 6.8 L12 9 V10.2 H4 V9 L6.2 6.8 Z" />
+      <path d="M8 10.2 V14" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ArchiveIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <rect x="2.2" y="2.8" width="11.6" height="3" rx="0.6" />
+      <path d="M3.2 5.8 V12.6 a0.8 0.8 0 0 0 0.8 0.8 H12 a0.8 0.8 0 0 0 0.8 -0.8 V5.8" />
+      <path d="M6.4 8.8 H9.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function BranchIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <circle cx="4.5" cy="3.8" r="1.5" />
+      <circle cx="11.5" cy="4.8" r="1.5" />
+      <circle cx="4.5" cy="12.2" r="1.5" />
+      <path d="M4.5 5.3 V10.7 M11.5 6.3 C11.5 9 4.5 8.5 4.5 10.7" />
+    </svg>
+  );
+}
+
+export function RefreshIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <path d="M12.8 8 A4.8 4.8 0 1 1 11.4 4.6" strokeLinecap="round" />
+      <path d="M11.6 2.2 V4.8 H9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function FolderIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M2.2 4.2 a1 1 0 0 1 1 -1 H6.5 L7.8 4.8 H12.8 a1 1 0 0 1 1 1 V12 a1 1 0 0 1 -1 1 H3.2 a1 1 0 0 1 -1 -1 Z" />
+    </svg>
+  );
+}
+
+export function KeyIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <circle cx="5.5" cy="8" r="2.6" />
+      <path d="M8.1 8 H14 M11.5 8 V10.2 M13.3 8 V9.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function QueueIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <path d="M2.5 4.2 H13.5 M2.5 8 H10 M2.5 11.8 H8" strokeLinecap="round" />
+      <path d="M11 10.5 H14 M12.5 9 V12" strokeLinecap="round" />
+    </svg>
+  );
+}

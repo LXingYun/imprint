@@ -11,7 +11,9 @@ import {
 } from 'react';
 import type {
   AgentModelSnapshot,
+  PathCompletionItem,
   PendingAttachment,
+  QueuedMessageItem,
   ReasoningEffort,
   SessionContextUsage,
   SlashCompletionItem,
@@ -22,6 +24,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   PlusIcon,
+  QueueIcon,
   ShieldIcon,
   SparkleIcon,
   SteerIcon,
@@ -36,12 +39,38 @@ const REASONING_LEVELS: Array<{ value: ReasoningEffort; short: string; label: st
   { value: 'xhigh', short: '极高', label: '极高' },
 ];
 
-const LOCAL_MANAGE_ITEM: SlashCompletionItem = {
-  text: '/manage',
-  display: '/manage',
-  meta: '管理 56 项技能、Agent 插件与工具集开关',
-  kind: 'local',
-};
+const LOCAL_SHORTCUT_ITEMS: SlashCompletionItem[] = [
+  {
+    text: '/manage',
+    display: '/manage',
+    meta: '管理 56 项技能、Agent 插件与工具集开关',
+    kind: 'local',
+  },
+  {
+    text: '/btw ',
+    display: '/btw <问题>',
+    meta: '不打断主任务的旁路快问（不污染主上下文）',
+    kind: 'command',
+  },
+  {
+    text: '/bg ',
+    display: '/bg <任务>',
+    meta: '派发后台异步子任务，完成后自动回显结果',
+    kind: 'command',
+  },
+  {
+    text: '/branch',
+    display: '/branch',
+    meta: '从当前会话分叉出一个新分支对话',
+    kind: 'command',
+  },
+  {
+    text: '/retry',
+    display: '/retry',
+    meta: '回溯并重新生成上一轮助手回复',
+    kind: 'command',
+  },
+];
 
 function formatCompactTokens(n: number): string {
   if (!n || n <= 0) return '0';
@@ -52,14 +81,20 @@ function formatCompactTokens(n: number): string {
 
 function getSlashContext(text: string, caret: number): { start: number; end: number; token: string; fullLine: string } | null {
   const before = text.slice(0, caret);
-  // Match a `/token` at start of input or preceded by whitespace
   const m = before.match(/(?:^|\s)(\/[^\s]*)$/);
   if (!m) return null;
   const token = m[1];
   const start = caret - token.length;
-  // Pass full leading slash line if starting with `/`, otherwise just the current `/token`
   const fullLine = before.trimStart().startsWith('/') ? before.trimStart() : token;
   return { start, end: caret, token, fullLine };
+}
+
+function getAtContext(text: string, caret: number): { start: number; end: number; token: string } | null {
+  const before = text.slice(0, caret);
+  const m = before.match(/(?:^|\s)(@[^\s]*)$/);
+  if (!m) return null;
+  const token = m[1];
+  return { start: caret - token.length, end: caret, token };
 }
 
 interface AgentComposerProps {
@@ -77,8 +112,12 @@ interface AgentComposerProps {
   contextUsage: SessionContextUsage;
   attachments: PendingAttachment[];
   slashItems: SlashCompletionItem[];
+  pathItems: PathCompletionItem[];
+  queuedMessages: QueuedMessageItem[];
+  rewindTarget: { ordinal: number } | null;
   compressing: boolean;
   onRequestSlashCompletions: (query: string) => void;
+  onRequestPathCompletions: (word: string) => void;
   onSelectSessionModel: (model: string, provider?: string) => Promise<void>;
   onSelectSessionReasoning: (effort: ReasoningEffort) => Promise<void>;
   onSaveGlobalDefaults: (model: string, provider: string, effort: ReasoningEffort) => Promise<void>;
@@ -88,6 +127,9 @@ interface AgentComposerProps {
   onSaveContextConfig: (configContextLength: number, compressionThreshold: number) => Promise<void>;
   onAddFiles: (files: FileList | File[]) => Promise<void>;
   onRemoveAttachment: (id: string) => Promise<void>;
+  onCancelRewind: () => void;
+  onEnqueue: () => void;
+  onRemoveQueued: (id: string) => void;
   onOpenManage: () => void;
   onSubmit: () => void;
   onSteer: () => void;
@@ -110,8 +152,12 @@ export function AgentComposer({
   contextUsage,
   attachments,
   slashItems,
+  pathItems,
+  queuedMessages,
+  rewindTarget,
   compressing,
   onRequestSlashCompletions,
+  onRequestPathCompletions,
   onSelectSessionModel,
   onSelectSessionReasoning,
   onSaveGlobalDefaults,
@@ -121,6 +167,9 @@ export function AgentComposer({
   onSaveContextConfig,
   onAddFiles,
   onRemoveAttachment,
+  onCancelRewind,
+  onEnqueue,
+  onRemoveQueued,
   onOpenManage,
   onSubmit,
   onSteer,
@@ -138,11 +187,13 @@ export function AgentComposer({
 
   const [isDragging, setIsDragging] = useState(false);
   const [slashCtx, setSlashCtx] = useState<{ start: number; end: number; token: string; fullLine: string } | null>(null);
-  const [slashIndex, setSlashIndex] = useState(0);
+  const [atCtx, setAtCtx] = useState<{ start: number; end: number; token: string } | null>(null);
+  const [menuIndex, setMenuIndex] = useState(0);
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const slashDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pathDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (modelSnapshot) {
@@ -151,28 +202,28 @@ export function AgentComposer({
     }
   }, [modelSnapshot]);
 
-  // Notify parent when any upward popover or slash menu is open (for Esc priority)
   const slashOpen = Boolean(slashCtx);
-  useEffect(() => {
-    onPopoverOpenChange?.(openPopover !== 'none' || slashOpen);
-  }, [openPopover, slashOpen, onPopoverOpenChange]);
+  const atOpen = !slashOpen && Boolean(atCtx);
 
-  // Click outside closes upward popovers & slash menu
+  useEffect(() => {
+    onPopoverOpenChange?.(openPopover !== 'none' || slashOpen || atOpen);
+  }, [openPopover, slashOpen, atOpen, onPopoverOpenChange]);
+
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (!wrapperRef.current?.contains(e.target as Node)) {
         setOpenPopover('none');
         setConfirmGlobalDefault(false);
         setSlashCtx(null);
+        setAtCtx(null);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
 
-  // Global Esc closes active popover or slash menu before bubbling to AgentMorphView
   useEffect(() => {
-    if (openPopover === 'none' && !slashOpen) return;
+    if (openPopover === 'none' && !slashOpen && !atOpen) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (e.isComposing || e.keyCode === 229) return;
@@ -180,6 +231,8 @@ export function AgentComposer({
       e.stopImmediatePropagation();
       if (slashOpen) {
         setSlashCtx(null);
+      } else if (atOpen) {
+        setAtCtx(null);
       } else if (confirmGlobalDefault) {
         setConfirmGlobalDefault(false);
       } else {
@@ -188,9 +241,8 @@ export function AgentComposer({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [openPopover, slashOpen, confirmGlobalDefault]);
+  }, [openPopover, slashOpen, atOpen, confirmGlobalDefault]);
 
-  // Auto-grow textarea smoothly (44px .. 180px)
   useLayoutEffect(() => {
     const el = composerRef.current;
     if (!el) return;
@@ -199,42 +251,56 @@ export function AgentComposer({
     el.style.height = `${next}px`;
   }, [input, composerRef]);
 
-  // Merge local /manage command with Hermes live slash completions
   const mergedSlashItems = useMemo<SlashCompletionItem[]>(() => {
     if (!slashCtx) return [];
     const needle = slashCtx.token.toLowerCase();
     const list: SlashCompletionItem[] = [];
-    if (
-      needle === '/' ||
-      '/manage'.startsWith(needle) ||
-      needle.includes('技能') ||
-      needle.includes('插件') ||
-      needle.includes('skill') ||
-      needle.includes('plugin')
-    ) {
-      list.push(LOCAL_MANAGE_ITEM);
+    for (const loc of LOCAL_SHORTCUT_ITEMS) {
+      const cmdWord = loc.text.trim().toLowerCase();
+      if (
+        needle === '/' ||
+        cmdWord.startsWith(needle) ||
+        (loc.kind === 'local' && (needle.includes('技能') || needle.includes('插件') || needle.includes('skill') || needle.includes('plugin')))
+      ) {
+        list.push(loc);
+      }
     }
-    const seen = new Set(list.map((i) => i.text));
+    const seen = new Set(list.map((i) => i.text.trim().toLowerCase()));
     for (const item of slashItems) {
-      if (!seen.has(item.text)) {
-        seen.add(item.text);
+      const key = item.text.trim().toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
         list.push(item);
       }
     }
-    return list.slice(0, 14);
+    return list.slice(0, 15);
   }, [slashCtx, slashItems]);
 
-  useEffect(() => {
-    setSlashIndex(0);
-  }, [slashCtx?.token, mergedSlashItems.length]);
+  const visiblePathItems = useMemo(() => (atOpen ? pathItems.slice(0, 14) : []), [atOpen, pathItems]);
 
-  const updateSlashDetection = (val: string, caretPos: number) => {
-    const ctx = getSlashContext(val, caretPos);
-    setSlashCtx(ctx);
+  useEffect(() => {
+    setMenuIndex(0);
+  }, [slashCtx?.token, atCtx?.token, mergedSlashItems.length, visiblePathItems.length]);
+
+  const updateCompletionDetection = (val: string, caretPos: number) => {
+    const sCtx = getSlashContext(val, caretPos);
+    setSlashCtx(sCtx);
     if (slashDebounceRef.current) clearTimeout(slashDebounceRef.current);
-    if (ctx) {
+    if (pathDebounceRef.current) clearTimeout(pathDebounceRef.current);
+
+    if (sCtx) {
+      setAtCtx(null);
       slashDebounceRef.current = setTimeout(() => {
-        onRequestSlashCompletions(ctx.fullLine);
+        onRequestSlashCompletions(sCtx.fullLine);
+      }, 90);
+      return;
+    }
+
+    const aCtx = getAtContext(val, caretPos);
+    setAtCtx(aCtx);
+    if (aCtx) {
+      pathDebounceRef.current = setTimeout(() => {
+        onRequestPathCompletions(aCtx.token);
       }, 90);
     }
   };
@@ -262,39 +328,75 @@ export function AgentComposer({
     });
   };
 
+  const applyPathItem = (item: PathCompletionItem) => {
+    if (!atCtx) return;
+    const raw = item.text.startsWith('@') ? item.text : `@${item.text}`;
+    const keepOpen = raw.endsWith(':') || raw.endsWith('/');
+    const inserted = keepOpen ? raw : `${raw} `;
+    const nextText = input.slice(0, atCtx.start) + inserted + input.slice(atCtx.end);
+    onChangeInput(nextText);
+    const nextPos = atCtx.start + inserted.length;
+    if (keepOpen) {
+      updateCompletionDetection(nextText, nextPos);
+    } else {
+      setAtCtx(null);
+    }
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  };
+
+  const trimmedInput = input.trim();
+  const isSideCommand = /^\/(btw|bg)\b/i.test(trimmedInput);
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 
-    if (slashOpen && mergedSlashItems.length > 0) {
+    const activeCount = slashOpen ? mergedSlashItems.length : atOpen ? visiblePathItems.length : 0;
+    if (activeCount > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSlashIndex((i) => (i + 1) % mergedSlashItems.length);
+        setMenuIndex((i) => (i + 1) % activeCount);
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSlashIndex((i) => (i - 1 + mergedSlashItems.length) % mergedSlashItems.length);
+        setMenuIndex((i) => (i - 1 + activeCount) % activeCount);
         return;
       }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
         e.preventDefault();
-        applySlashItem(mergedSlashItems[slashIndex] || mergedSlashItems[0]);
+        if (slashOpen) {
+          applySlashItem(mergedSlashItems[menuIndex] || mergedSlashItems[0]);
+        } else {
+          applyPathItem(visiblePathItems[menuIndex] || visiblePathItems[0]);
+        }
         return;
       }
     }
 
+    // Ctrl+Enter while generating queues follow-up message
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && isGenerating && trimmedInput && !isSideCommand) {
+      e.preventDefault();
+      onEnqueue();
+      return;
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      const trimmed = input.trim();
-      if (trimmed === '/manage') {
+      if (trimmedInput === '/manage') {
         onChangeInput('');
         setSlashCtx(null);
         onOpenManage();
         return;
       }
-      if (isGenerating) {
-        if (trimmed) onSteer();
-      } else if (trimmed || attachments.length > 0) {
+      if (isGenerating && !isSideCommand) {
+        if (trimmedInput) onSteer();
+      } else if (trimmedInput || attachments.length > 0) {
         onSubmit();
       }
     }
@@ -327,6 +429,7 @@ export function AgentComposer({
 
   const togglePopover = (target: 'model' | 'approval' | 'context') => {
     setSlashCtx(null);
+    setAtCtx(null);
     setConfirmGlobalDefault(false);
     setOpenPopover((prev) => {
       const next = prev === target ? 'none' : target;
@@ -337,7 +440,6 @@ export function AgentComposer({
     });
   };
 
-  // Context ring math (r=7, circumference=43.98)
   const effectiveMax = contextUsage.maxTokens || modelSnapshot?.effectiveContextLength || 272_000;
   const pct = effectiveMax > 0 ? Math.min(100, Math.max(0, contextUsage.percent || (contextUsage.usedTokens / effectiveMax) * 100)) : 0;
   const thresholdPct = Math.round((modelSnapshot?.compressionThreshold || 0.5) * 100);
@@ -348,11 +450,36 @@ export function AgentComposer({
   const activeReasoningShort = REASONING_LEVELS.find((r) => r.value === activeReasoning)?.short || '中';
   const activeProvider =
     modelSnapshot?.options.find((o) => o.id === activeModel)?.provider || modelSnapshot?.activeProvider || 'custom';
-  const canSend = wsState === 'ready' && (input.trim().length > 0 || attachments.length > 0);
-  const canSteer = isGenerating && input.trim().length > 0 && wsState === 'ready';
+  const canSend = wsState === 'ready' && (trimmedInput.length > 0 || attachments.length > 0);
+  const canSteer = isGenerating && trimmedInput.length > 0 && !isSideCommand && wsState === 'ready';
 
   return (
-    <div ref={wrapperRef} className="relative max-w-3xl mx-auto w-full">
+    <div ref={wrapperRef} className="relative max-w-3xl mx-auto w-full space-y-1.5">
+      {/* Queued Messages Strip (0px when empty) */}
+      {queuedMessages.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-1 text-xs f-mono" aria-label="待发送队列">
+          <span style={{ color: 'var(--ink-muted)' }}>待发队列 ({queuedMessages.length})：</span>
+          {queuedMessages.map((q) => (
+            <span
+              key={q.id}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 border"
+              style={{ borderColor: 'var(--rule)', background: 'var(--paper-alt)' }}
+            >
+              <span className="max-w-[180px] truncate">{q.text}</span>
+              <button
+                type="button"
+                onClick={() => onRemoveQueued(q.id)}
+                className="bg-transparent border-0 p-0 cursor-pointer inline-flex"
+                style={{ color: 'var(--ink-muted)' }}
+                aria-label="撤回排队消息"
+              >
+                <CloseIcon size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Upward Slash Autocomplete Popover */}
       {slashOpen && mergedSlashItems.length > 0 && (
         <div className="agent-popover left-0 right-0" role="listbox" aria-label="指令与技能补全">
@@ -362,7 +489,7 @@ export function AgentComposer({
           </div>
           <div className="max-h-60 overflow-y-auto py-1">
             {mergedSlashItems.map((item, idx) => {
-              const selected = idx === slashIndex;
+              const selected = idx === menuIndex;
               const badge =
                 item.kind === 'local' ? '管理' : item.kind === 'skill' ? '技能' : item.kind === 'plugin' ? '插件' : '指令';
               return (
@@ -371,7 +498,7 @@ export function AgentComposer({
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  onMouseEnter={() => setSlashIndex(idx)}
+                  onMouseEnter={() => setMenuIndex(idx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     applySlashItem(item);
@@ -407,6 +534,46 @@ export function AgentComposer({
         </div>
       )}
 
+      {/* Upward @ Path Autocomplete Popover (#4) */}
+      {atOpen && visiblePathItems.length > 0 && (
+        <div className="agent-popover left-0 right-0" role="listbox" aria-label="服务器路径补全">
+          <div className="flex items-center justify-between px-3 py-1.5 border-b text-xs f-mono" style={{ borderColor: 'var(--rule)', color: 'var(--ink-muted)' }}>
+            <span>@ 路径与上下文引用</span>
+            <span>↑↓ 选择 · Tab / Enter 插入 · Esc 关闭</span>
+          </div>
+          <div className="max-h-60 overflow-y-auto py-1">
+            {visiblePathItems.map((item, idx) => {
+              const selected = idx === menuIndex;
+              return (
+                <button
+                  key={`${item.text}-${idx}`}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseEnter={() => setMenuIndex(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyPathItem(item);
+                  }}
+                  className="w-full text-left px-3 py-1.5 flex items-center justify-between gap-3 border-0 cursor-pointer transition-colors"
+                  style={{
+                    background: selected ? 'var(--signal-tint)' : 'transparent',
+                    color: selected ? 'var(--signal)' : 'var(--ink)',
+                  }}
+                >
+                  <span className="f-mono text-xs font-bold truncate">{item.display || item.text}</span>
+                  {item.meta && (
+                    <span className="f-mono text-xs truncate shrink-0 max-w-[45%]" style={{ color: 'var(--ink-muted)' }}>
+                      {item.meta}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Upward Popover 1: Model + Reasoning Effort */}
       {openPopover === 'model' && (
         <div className="agent-popover left-0 w-full sm:w-96 p-3 space-y-3" role="dialog" aria-label="模型与思考强度设置">
@@ -423,9 +590,7 @@ export function AgentComposer({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => {
-                        void onSelectSessionModel(opt.id, opt.provider);
-                      }}
+                      onClick={() => void onSelectSessionModel(opt.id, opt.provider)}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left border cursor-pointer f-mono text-xs transition-colors"
                       style={{
                         borderColor: selected ? 'var(--signal)' : 'var(--rule)',
@@ -435,9 +600,7 @@ export function AgentComposer({
                     >
                       <span className="truncate font-bold">{opt.id}</span>
                       <span className="flex items-center gap-1.5 shrink-0">
-                        {opt.label && (
-                          <span style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{opt.label}</span>
-                        )}
+                        {opt.label && <span style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{opt.label}</span>}
                         {selected && <CheckIcon size={12} />}
                       </span>
                     </button>
@@ -730,7 +893,7 @@ export function AgentComposer({
         </div>
       )}
 
-      {/* Unified 2-Tier Composer Box (View Transition anchor from Desk Search Rail) */}
+      {/* Unified 2-Tier Composer Box (Preserves Reference Layout & View Transition Anchor) */}
       <div
         className="desk-composer-anchor agent-composer-box"
         data-dragging={String(isDragging)}
@@ -745,6 +908,24 @@ export function AgentComposer({
         }}
         onDrop={handleDrop}
       >
+        {/* Rewind Edit Banner (#2) */}
+        {rewindTarget && (
+          <div
+            className="flex items-center justify-between gap-2 px-3.5 py-1.5 border-b text-xs f-mono"
+            style={{ borderColor: 'var(--signal)', background: 'var(--signal-tint)', color: 'var(--signal)' }}
+          >
+            <span>正在回溯编辑第 {rewindTarget.ordinal + 1} 轮提问 · 提交后将重跑后续回复</span>
+            <button
+              type="button"
+              onClick={onCancelRewind}
+              className="pub-btn-ghost f-mono"
+              style={{ minHeight: '22px', padding: '0 7px', fontSize: '11px' }}
+            >
+              取消
+            </button>
+          </div>
+        )}
+
         {/* Pending Attachments Strip */}
         {attachments.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 px-3 pt-2.5 pb-1">
@@ -755,11 +936,7 @@ export function AgentComposer({
                 style={{ borderColor: 'var(--rule)', background: 'var(--paper)' }}
               >
                 {att.kind === 'image' && att.previewUrl ? (
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    className="w-5 h-5 object-cover shrink-0"
-                  />
+                  <img src={att.previewUrl} alt={att.name} className="w-5 h-5 object-cover shrink-0" />
                 ) : (
                   <span className="font-bold" style={{ color: 'var(--signal)' }}>
                     @
@@ -788,25 +965,25 @@ export function AgentComposer({
             value={input}
             onChange={(e) => {
               onChangeInput(e.target.value);
-              updateSlashDetection(e.target.value, e.target.selectionStart ?? e.target.value.length);
+              updateCompletionDetection(e.target.value, e.target.selectionStart ?? e.target.value.length);
             }}
             onClick={(e) => {
               const target = e.currentTarget;
-              updateSlashDetection(target.value, target.selectionStart ?? target.value.length);
+              updateCompletionDetection(target.value, target.selectionStart ?? target.value.length);
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             placeholder={
               isGenerating
-                ? `「${agentName}」正在回复，输入文字可直接插话纠偏…`
-                : `向「${agentName}」提问，输入 / 调起指令与技能，Ctrl+V 粘贴截图…`
+                ? `「${agentName}」运行中：直接输入可插话（Enter）/ 排队（Ctrl+Enter），或输入 /btw 旁路快问…`
+                : `向「${agentName}」提问，/ 调起指令与技能，@ 引用文件路径，Ctrl+V 贴图…`
             }
             className="w-full bg-transparent border-0 resize-none text-sm sm:text-base f-serif focus:outline-none leading-relaxed"
             style={{ color: 'var(--ink)', minHeight: '44px', maxHeight: '180px' }}
           />
         </div>
 
-        {/* Tier 2: Integrated Precision Control Bar (Matches Reference Layout) */}
+        {/* Tier 2: Integrated Precision Control Bar */}
         <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
           {/* Bottom-Left: [+] Attach + [❖ Model · Reasoning ⌄] */}
           <div className="flex items-center gap-1 min-w-0">
@@ -853,7 +1030,7 @@ export function AgentComposer({
             </button>
           </div>
 
-          {/* Bottom-Right: [🛡️ 需审批/自动 ⌄] + [◔ Context Ring] + [→ Send/Stop/Steer] */}
+          {/* Bottom-Right: [🛡️ 需审批 ⌄] + [◔ Context Ring] + [Queue?] + [→ Send/Stop/Steer] */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -879,14 +1056,7 @@ export function AgentComposer({
               aria-label="查看上下文长度与压缩设置"
             >
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                <circle
-                  cx="9"
-                  cy="9"
-                  r="7"
-                  fill="none"
-                  stroke="var(--rule)"
-                  strokeWidth="1.8"
-                />
+                <circle cx="9" cy="9" r="7" fill="none" stroke="var(--rule)" strokeWidth="1.8" />
                 <circle
                   cx="9"
                   cy="9"
@@ -903,18 +1073,31 @@ export function AgentComposer({
               </svg>
             </button>
 
+            {canSteer && (
+              <button
+                type="button"
+                onClick={onEnqueue}
+                className="agent-bar-pill f-mono"
+                title="加入队列，本轮结束后自动发送 (Ctrl+Enter)"
+                aria-label="加入待发送队列"
+              >
+                <QueueIcon size={12} />
+                <span className="hidden sm:inline">排队</span>
+              </button>
+            )}
+
             {canSteer ? (
               <button
                 type="button"
                 onClick={onSteer}
                 className="agent-send-btn"
                 data-steer="true"
-                title="运行中直接插话纠偏 (Enter)"
+                title="运行中立刻插话纠偏 (Enter)"
                 aria-label="插话纠偏"
               >
                 <SteerIcon size={14} />
               </button>
-            ) : isGenerating ? (
+            ) : isGenerating && !isSideCommand ? (
               <button
                 type="button"
                 onClick={onInterrupt}
@@ -931,7 +1114,7 @@ export function AgentComposer({
                 disabled={!canSend}
                 onClick={onSubmit}
                 className="agent-send-btn"
-                title="发送 (Enter)"
+                title={isSideCommand ? '执行旁路/后台指令 (Enter)' : '发送 (Enter)'}
                 aria-label="发送消息"
               >
                 <ArrowRightIcon size={14} />
