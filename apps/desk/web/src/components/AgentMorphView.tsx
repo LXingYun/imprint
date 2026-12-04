@@ -22,7 +22,6 @@ import type {
 import { ArrowDownIcon, CopyIcon, FolderIcon, SlidersIcon } from './Icons';
 import { AgentSidebar } from './agent/AgentSidebar';
 import { AgentComposer } from './agent/AgentComposer';
-import { AgentManageModal } from './agent/AgentManageModal';
 import { AgentLiveHud } from './agent/AgentLiveHud';
 import { AgentMessageList } from './agent/AgentMessageList';
 import type { WorkbenchDomain } from './agent/workbench/types';
@@ -139,6 +138,7 @@ export function AgentMorphView({
   isActiveTab = true,
   onGeneratingChange,
   onDirtyChange,
+  onOpenWorkbenchTab,
   pendingInsertText,
   onConsumePendingInsert,
 }: AgentMorphViewProps) {
@@ -176,7 +176,6 @@ export function AgentMorphView({
   const [pathItems, setPathItems] = useState<PathCompletionItem[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessageItem[]>([]);
   const [rewindTarget, setRewindTarget] = useState<{ ordinal: number } | null>(null);
-  const [showManageModal, setShowManageModal] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
 
   // CWD workspace switcher (#4) + Live HUD (#3 bg / #7 todo, goal, loop)
@@ -348,7 +347,7 @@ export function AgentMorphView({
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (e.isComposing || e.keyCode === 229) return;
-      if (showManageModal || composerPopoverOpenRef.current) return;
+      if (composerPopoverOpenRef.current) return;
       if (cwdPopoverOpen) {
         e.preventDefault();
         setCwdPopoverOpen(false);
@@ -384,7 +383,7 @@ export function AgentMorphView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isActiveTab, showManageModal, cwdPopoverOpen, rewindTarget, sidebarOpenMobile, confirmDeleteSid, input, attachments.length, isGenerating, onBackToDesk, onToast]);
+  }, [isActiveTab, cwdPopoverOpen, rewindTarget, sidebarOpenMobile, confirmDeleteSid, input, attachments.length, isGenerating, onBackToDesk, onToast]);
 
   const scrollToBottom = useCallback((force = false) => {
     if (!force && !stickToBottomRef.current) return;
@@ -1457,7 +1456,7 @@ export function AgentMorphView({
       // Local & side commands that work EVEN while isGenerating
       if (trimmed === '/manage') {
         setInput('');
-        setShowManageModal(true);
+        onOpenWorkbenchTab?.('extensions', 'skills');
         return;
       }
 
@@ -1644,6 +1643,7 @@ export function AgentMorphView({
       scrollToBottom,
       refreshSessionUsage,
       loadSessions,
+      onOpenWorkbenchTab,
     ]
   );
 
@@ -1901,11 +1901,11 @@ export function AgentMorphView({
             )}
             <button
               type="button"
-              onClick={() => setShowManageModal(true)}
+              onClick={() => onOpenWorkbenchTab?.('extensions', 'skills')}
               className="pub-btn-icon-sm"
               style={{ width: '26px', height: '26px', padding: '5px' }}
-              title="管理技能、Agent 插件与工具集开关（/manage）"
-              aria-label="管理技能、Agent 插件与工具集"
+              title="前往扩展中心管理技能、插件、工具集与 MCP（/manage）"
+              aria-label="前往扩展中心管理技能、插件、工具集与 MCP"
             >
               <SlidersIcon size={13} />
             </button>
@@ -1999,7 +1999,7 @@ export function AgentMorphView({
             onCancelRewind={() => setRewindTarget(null)}
             onEnqueue={handleEnqueue}
             onRemoveQueued={(id) => setQueuedMessages((prev) => prev.filter((q) => q.id !== id))}
-            onOpenManage={() => setShowManageModal(true)}
+            onOpenManage={() => onOpenWorkbenchTab?.('extensions', 'skills')}
             onSubmit={() => void submitPromptText(input, attachments)}
             onSteer={() => void handleSteer()}
             onInterrupt={() => void handleInterrupt()}
@@ -2010,16 +2010,6 @@ export function AgentMorphView({
         </div>
       </section>
 
-      {showManageModal && (
-        <AgentManageModal
-          onClose={() => setShowManageModal(false)}
-          onInsertSkill={(skillName) => {
-            setInput((prev) => `${prev ? `${prev.trimEnd()} ` : ''}/${skillName} `);
-            requestAnimationFrame(() => composerRef.current?.focus());
-          }}
-          onToast={onToast}
-        />
-      )}
     </div>
   );
 }
