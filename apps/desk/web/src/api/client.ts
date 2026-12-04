@@ -14,12 +14,13 @@ import type {
   TelemetryResponse,
 } from '../types';
 
-async function jsonFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function jsonFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   const res = await fetch(url, {
     credentials: 'include',
     ...init,
     headers: {
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(init.headers || {}),
     },
   });

@@ -6,7 +6,7 @@ import { Masthead } from './components/Masthead';
 import { InstrumentBand } from './components/InstrumentBand';
 import { DirectoryGrid } from './components/DirectoryGrid';
 import { StealthUnlockModal } from './components/StealthUnlockModal';
-import { AgentMorphView } from './components/AgentMorphView';
+import { AgentWorkbenchShell } from './components/agent/workbench/AgentWorkbenchShell';
 import { EditorView } from './components/EditorView';
 import { ArrowRightIcon, SearchIcon } from './components/Icons';
 
@@ -55,6 +55,7 @@ export function App() {
   const animateNextMetricsRef = useRef(false);
   const metricsRafRef = useRef<number | null>(null);
   const metricsAnimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const agentLeaveGuardRef = useRef<(() => boolean) | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -276,6 +277,17 @@ export function App() {
     }
   }, [activeMode]);
 
+  const handleMastheadExitToDesk = useCallback(() => {
+    if (activeMode === 'agent' && agentLeaveGuardRef.current && !agentLeaveGuardRef.current()) {
+      return;
+    }
+    handleBackToDesk();
+  }, [activeMode, handleBackToDesk]);
+
+  const registerAgentLeaveGuard = useCallback((guard: (() => boolean) | null) => {
+    agentLeaveGuardRef.current = guard;
+  }, []);
+
   // First active local service matching current search query (explicitly surfaced in UI before Enter)
   const primaryLocalMatch = useMemo<ServiceItem | null>(() => {
     const needle = query.trim().toLowerCase();
@@ -360,7 +372,7 @@ export function App() {
   const stageModeClass = activeMode === 'agent' ? 'strict-screen' : activeMode === 'editor' ? 'allow-overflow' : 'strict-screen';
 
   return (
-    <div ref={stageRef} className={`desk-stage ${stageModeClass}`}>
+    <div ref={stageRef} className={`desk-stage ${stageModeClass}${activeMode === 'agent' ? ' agent-stage' : ''}`}>
       {/* Toast feedback */}
       {toast && (
         <div role="status" aria-live="polite" className="fixed bottom-5 right-5 z-50 pub-toast f-mono shadow-lg">
@@ -385,7 +397,7 @@ export function App() {
         }}
         onToggleTheme={() => setTheme((t) => (t === 'day' ? 'dark' : 'day'))}
         onToggleEditor={() => setActiveMode((m) => (m === 'editor' ? 'desk' : 'editor'))}
-        onExitToDesk={handleBackToDesk}
+        onExitToDesk={handleMastheadExitToDesk}
         onOpenUnlock={() => setShowUnlockModal(true)}
         onLogout={() => void handleLogout()}
       />
@@ -403,13 +415,14 @@ export function App() {
           onToast={showToast}
         />
       ) : boot.unlocked && activeMode === 'agent' ? (
-        /* VIEW B: In-Place Morphed Agent Workspace */
-        <AgentMorphView
+        /* VIEW B: Fullscreen 7-Domain Agent Workbench Shell with Keep-Alive Chat */
+        <AgentWorkbenchShell
           agentName={agentName}
           initialPrompt={agentInitialPrompt}
           onConsumeInitialPrompt={() => setAgentInitialPrompt('')}
           onBackToDesk={handleBackToDesk}
           onToast={showToast}
+          onRegisterLeaveGuard={registerAgentLeaveGuard}
         />
       ) : (
         /* VIEW C: 3-Stage Single-Screen Startpage (OR Public Stealth Mode when !unlocked) */
