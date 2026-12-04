@@ -1,0 +1,54 @@
+/* =====================================================================
+   IMPRINT 08 DESIGN SYSTEM TOKENS
+   70% Independent Editorial Magazine × 30% Swiss Industrial Precision
+   Day Paper Edition + Darkroom Charcoal Edition (All text >= 4.5:1 AA)
+   ===================================================================== */
+
+:root,
+[data-theme="day"] {
+  --paper: #f7f5ee;
+  --paper-alt: #efece3;
+  --ink: #151513;
+  --ink-muted: #55534d;
+  --rule: rgba(21, 21, 19, 0.16);
+  --rule-strong: #151513;
+  --signal: #c43300;        /* 5.28:1 on #f7f5ee (WCAG AA) */
+  --signal-led: #ff4500;    /* Mechanical LED & 2px vernier needle */
+  --signal-tint: rgba(196, 51, 0, 0.06);
+  --ok: #166534;            /* 6.6:1 on #f7f5ee */
+  --warn: #9a3412;
+  --inst-bg: #171915;
+  --inst-ink: #e5efd0;      /* 14.3:1 on #171915 */
+  --inst-muted: #a6b195;    /* 7.6:1 on #171915 */
+  --inst-led: #ff6b35;      /* 6.6:1 on #171915 */
+  --inst-ok: #6ee7a8;
+  --inst-bar: #c7e08b;
+  --rocker-track: #e6e2d7;
+  --btn-bg: #151513;
+  --btn-ink: #f7f5ee;
+  --paper-grain: radial-gradient(rgba(21, 21, 19, 0.032) 0.75px, transparent 0.75px);
+}
+
+[data-theme="dark"] {
+  --paper: #121311;
+  --paper-alt: #1a1c18;
+  --ink: #eeece5;
+  --ink-muted: #a29f95;     /* 7.1:1 on #121311 (WCAG AA) */
+  --rule: rgba(238, 236, 229, 0.15);
+  --rule-strong: #eeece5;
+  --signal: #ff7142;        /* 7.3:1 on #121311 (WCAG AA) */
+  --signal-led: #ff5c26;
+  --signal-tint: rgba(255, 113, 66, 0.09);
+  --ok: #6ee7a8;            /* 12.1:1 on #121311 */
+  --warn: #fb923c;
+  --inst-bg: #0b0c0a;
+  --inst-ink: #d5e8a6;
+  --inst-muted: #95a380;
+  --inst-led: #ff7142;
+  --inst-ok: #6ee7a8;
+  --inst-bar: #c7e08b;
+  --rocker-track: #232620;
+  --btn-bg: #eeece5;
+  --btn-ink: #121311;
+  --paper-grain: radial-gradient(rgba(238, 236, 229, 0.028) 0.75px, transparent 0.75px);
+}

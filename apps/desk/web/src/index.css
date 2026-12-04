@@ -1,0 +1,177 @@
+@import "tailwindcss";
+@import "@imprint/design/index.css";
+
+/* Three-stage full-viewport elastic startpage skeleton */
+.desk-stage {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px 28px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100dvh;
+}
+
+@media (min-width: 1024px) {
+  .desk-stage.strict-screen {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .desk-stage.allow-overflow {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  .desk-stage.dir-inner-scroll .desk-stage-bottom {
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+  .desk-stage.dir-inner-scroll .desk-dir-scroll {
+    overflow-y: auto;
+    min-height: 0;
+    padding-right: 4px;
+  }
+}
+
+@media (max-width: 640px) {
+  .desk-stage {
+    padding: 14px 14px 18px;
+  }
+}
+
+.desk-stage-top {
+  flex: 0 0 auto;
+}
+
+.desk-stage-search {
+  flex: 1 1 auto;
+  min-height: 124px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  transition: min-height 0.25s ease;
+}
+
+.desk-stage-bottom {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.desk-stage.metrics-collapsed .svc-inline {
+  display: none;
+}
+
+.desk-stage.metrics-collapsed .dir-row {
+  padding: 8px 8px;
+}
+
+/* Agent Morph Space (In-Place Full Height) */
+.agent-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 0;
+  border-top: 1px solid var(--rule);
+  margin-top: -2px;
+}
+
+.agent-sidebar {
+  width: 268px;
+  flex: 0 0 268px;
+  border-right: 1px solid var(--rule);
+  padding: 14px 14px 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+@media (max-width: 900px) {
+  .agent-sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 40;
+    background: var(--paper);
+    padding: 16px;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.22);
+  }
+}
+
+.agent-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 0 0 20px;
+}
+
+@media (max-width: 900px) {
+  .agent-main {
+    padding-left: 0;
+  }
+}
+
+.agent-prose {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.agent-prose p { margin: 0 0 10px; }
+.agent-prose p:last-child { margin-bottom: 0; }
+.agent-prose ul, .agent-prose ol { margin: 6px 0 10px; padding-left: 20px; }
+.agent-prose pre {
+  background: var(--inst-bg);
+  color: var(--inst-ink);
+  padding: 12px 14px;
+  border-radius: 3px;
+  overflow-x: auto;
+  font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+.agent-prose code {
+  font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--paper-alt);
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+.agent-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+.agent-prose a {
+  color: var(--signal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Modal backdrop */
+.pub-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 16, 14, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.pub-modal-card {
+  width: 100%;
+  max-width: 520px;
+  background: var(--paper);
+  border: 1.5px solid var(--rule-strong);
+  padding: 20px 22px;
+}

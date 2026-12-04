@@ -1,0 +1,12 @@
+services:
+  imprint-desk:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: imprint-desk
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data

@@ -1,0 +1,17 @@
+{
+  "name": "imprint",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Imprint — Editorial × Swiss Precision self-hosted startpage & personal publication suite",
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @imprint/desk-server --filter @imprint/desk-web dev",
+    "build": "pnpm --filter @imprint/desk-web build && pnpm --filter @imprint/desk-server build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @imprint/desk-server test",
+    "audit:privacy": "node scripts/check-privacy.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}
