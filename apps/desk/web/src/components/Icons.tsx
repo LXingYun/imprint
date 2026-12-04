@@ -25,7 +25,7 @@ export function ArrowUpRightIcon({ className = 'dir-arrow shrink-0' }: { classNa
 
 export function MoonIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <path d="M13.2 10.4A5.5 5.5 0 0 1 5.6 2.8a5.5 5.5 0 1 0 7.6 7.6Z" />
     </svg>
   );
@@ -33,14 +33,34 @@ export function MoonIcon() {
 
 export function SunIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <circle cx="8" cy="8" r="3.2" />
       <path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" />
     </svg>
   );
 }
 
-export function LockIcon({ size = 12 }: { size?: number }) {
+export function LanIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <path d="M2.5 7.5L8 2.8l5.5 4.7" />
+      <path d="M4 6.5V13h8V6.5" />
+      <path d="M6.8 13V9.6h2.4V13" />
+    </svg>
+  );
+}
+
+export function WanIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.8" />
+      <ellipse cx="8" cy="8" rx="2.7" ry="5.8" />
+      <path d="M2.5 8h11" />
+    </svg>
+  );
+}
+
+export function LockIcon({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
       <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
@@ -49,32 +69,27 @@ export function LockIcon({ size = 12 }: { size?: number }) {
   );
 }
 
-export function StatusDotIcon({ kind, locked, degraded }: { kind: 'lan' | 'web'; locked: boolean; degraded?: boolean }) {
-  if (locked) {
-    return (
-      <span className="shrink-0 inline-flex" style={{ color: 'var(--ink-muted)' }}>
-        <LockIcon size={12} />
-      </span>
-    );
-  }
-  if (kind === 'lan') {
-    return (
-      <svg width="12" height="12" viewBox="0 0 14 14" className="shrink-0" aria-hidden="true">
-        <circle cx="7" cy="7" r="3.5" fill={degraded ? 'var(--signal)' : 'var(--ok)'} />
-      </svg>
-    );
-  }
+export function EditIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 14 14" className="shrink-0" aria-hidden="true">
-      <circle cx="7" cy="7" r="3" fill="none" stroke={degraded ? 'var(--signal)' : 'var(--ink-muted)'} strokeWidth="1.4" />
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <path d="M11.5 2.5l2 2-7.5 7.5-3 .8.8-3 7.7-7.3z" />
     </svg>
   );
 }
 
-export function EditIcon() {
+export function CheckIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-      <path d="M11.5 2.5l2 2-7.5 7.5-3 .8.8-3 7.7-7.3z" />
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+      <path d="M3 8.5l3.2 3.2L13 4.8" />
+    </svg>
+  );
+}
+
+export function MetricsIcon({ active }: { active: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <path d="M3 12.5V8.5M8 12.5V4M13 12.5V6.5" />
+      {!active && <path d="M2.5 2.5L13.5 13.5" strokeWidth="1.4" />}
     </svg>
   );
 }

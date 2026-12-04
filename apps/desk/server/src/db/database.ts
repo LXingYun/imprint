@@ -32,6 +32,7 @@ export interface ServiceItemRow {
   id: string;
   groupId: string;
   name: string;
+  icon: string;
   description: string;
   lanUrl: string;
   wanUrl: string;
@@ -110,6 +111,7 @@ export class DeskDatabase {
         id TEXT PRIMARY KEY,
         group_id TEXT NOT NULL REFERENCES service_groups(id) ON DELETE CASCADE,
         name TEXT NOT NULL,
+        icon TEXT NOT NULL DEFAULT '',
         description TEXT NOT NULL DEFAULT '',
         lan_url TEXT NOT NULL DEFAULT '',
         wan_url TEXT NOT NULL DEFAULT '',
@@ -124,6 +126,12 @@ export class DeskDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_services_group ON services(group_id, sort_order);
     `);
+
+    // Backward-compatible schema evolution for existing SQLite databases
+    const cols = this.db.prepare('PRAGMA table_info(services)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'icon')) {
+      this.db.exec("ALTER TABLE services ADD COLUMN icon TEXT NOT NULL DEFAULT '';");
+    }
   }
 
   private seedIfEmpty(): void {
@@ -149,32 +157,32 @@ export class DeskDatabase {
       {
         name: 'Media & Library',
         items: [
-          { name: 'Media Server', lanUrl: 'http://localhost:8096', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'emby' },
-          { name: 'Photo Archive', lanUrl: 'http://localhost:2283', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'immich' },
-          { name: 'Download Client', lanUrl: 'http://localhost:8080', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'qbittorrent' },
+          { name: 'Media Server', icon: 'emby', lanUrl: 'http://localhost:8096', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'emby' },
+          { name: 'Photo Archive', icon: 'immich', lanUrl: 'http://localhost:2283', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'immich' },
+          { name: 'Download Client', icon: 'qbittorrent', lanUrl: 'http://localhost:8080', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'qbittorrent' },
         ],
       },
       {
         name: 'Infrastructure',
         items: [
-          { name: 'NAS Console', lanUrl: 'http://localhost', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'unraid' },
-          { name: 'Reverse Proxy', lanUrl: 'http://localhost:81', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'npm' },
-          { name: 'Fleet Monitor', lanUrl: 'http://localhost:8090', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'beszel' },
+          { name: 'NAS Console', icon: 'unraid', lanUrl: 'http://localhost', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'unraid' },
+          { name: 'Reverse Proxy', icon: 'nginx-proxy-manager', lanUrl: 'http://localhost:81', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'npm' },
+          { name: 'Fleet Monitor', icon: 'beszel', lanUrl: 'http://localhost:8090', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'beszel' },
         ],
       },
       {
         name: 'Cloud & AI',
         items: [
-          { name: 'AI Gateway', lanUrl: 'https://api.example.com', wanUrl: 'https://api.example.com', kind: 'web', wanAvailable: true, adapterType: 'newapi' },
-          { name: 'Agent Hub', lanUrl: 'http://127.0.0.1:9119', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'hermes' },
+          { name: 'AI Gateway', icon: 'openai', lanUrl: 'https://api.example.com', wanUrl: 'https://api.example.com', kind: 'web', wanAvailable: true, adapterType: 'newapi' },
+          { name: 'Agent Hub', icon: '', lanUrl: 'http://127.0.0.1:9119', wanUrl: '', kind: 'lan', wanAvailable: false, adapterType: 'hermes' },
         ],
       },
       {
         name: 'Daily Bookmarks',
         items: [
-          { name: 'GitHub', lanUrl: 'https://github.com', wanUrl: 'https://github.com', kind: 'web', wanAvailable: true, adapterType: 'http-ping' },
-          { name: 'Hacker News', lanUrl: 'https://news.ycombinator.com', wanUrl: 'https://news.ycombinator.com', kind: 'web', wanAvailable: true, adapterType: 'http-ping' },
-          { name: 'MDN Docs', lanUrl: 'https://developer.mozilla.org', wanUrl: 'https://developer.mozilla.org', kind: 'web', wanAvailable: true, adapterType: 'none' },
+          { name: 'GitHub', icon: 'github', lanUrl: 'https://github.com', wanUrl: 'https://github.com', kind: 'web', wanAvailable: true, adapterType: 'http-ping' },
+          { name: 'Hacker News', icon: '', lanUrl: 'https://news.ycombinator.com', wanUrl: 'https://news.ycombinator.com', kind: 'web', wanAvailable: true, adapterType: 'http-ping' },
+          { name: 'MDN Docs', icon: '', lanUrl: 'https://developer.mozilla.org', wanUrl: 'https://developer.mozilla.org', kind: 'web', wanAvailable: true, adapterType: 'none' },
         ],
       },
     ];
@@ -184,8 +192,8 @@ export class DeskDatabase {
     );
     const insSvc = this.db.prepare(
       `INSERT INTO services
-        (id, group_id, name, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+        (id, group_id, name, icon, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
     );
 
     demoGroups.forEach((g, gi) => {
@@ -196,6 +204,7 @@ export class DeskDatabase {
           randomUUID(),
           gid,
           it.name,
+          it.icon ?? '',
           it.description ?? '',
           it.lanUrl ?? '',
           it.wanUrl ?? '',
@@ -261,7 +270,7 @@ export class DeskDatabase {
     const where = includeDisabled ? '' : 'WHERE enabled = 1';
     const rawServices = this.db
       .prepare(
-        `SELECT id, group_id AS groupId, name, description, lan_url AS lanUrl, wan_url AS wanUrl,
+        `SELECT id, group_id AS groupId, name, icon, description, lan_url AS lanUrl, wan_url AS wanUrl,
                 kind, wan_available AS wanAvailable, adapter_type AS adapterType,
                 adapter_config_json AS adapterConfigJson, sort_order AS sortOrder,
                 enabled, created_at AS createdAt
@@ -282,6 +291,7 @@ export class DeskDatabase {
         id: String(r.id),
         groupId: String(r.groupId),
         name: String(r.name),
+        icon: String(r.icon || ''),
         description: String(r.description || ''),
         lanUrl: String(r.lanUrl || ''),
         wanUrl: String(r.wanUrl || ''),
@@ -348,6 +358,7 @@ export class DeskDatabase {
   public createService(input: {
     groupId: string;
     name: string;
+    icon?: string;
     description?: string;
     lanUrl?: string;
     wanUrl?: string;
@@ -366,13 +377,14 @@ export class DeskDatabase {
     this.db
       .prepare(
         `INSERT INTO services
-          (id, group_id, name, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          (id, group_id, name, icon, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
         input.groupId,
         input.name.trim(),
+        (input.icon ?? '').trim(),
         (input.description ?? '').trim(),
         (input.lanUrl ?? '').trim(),
         (input.wanUrl ?? '').trim(),
@@ -388,6 +400,7 @@ export class DeskDatabase {
       id,
       groupId: input.groupId,
       name: input.name.trim(),
+      icon: (input.icon ?? '').trim(),
       description: (input.description ?? '').trim(),
       lanUrl: (input.lanUrl ?? '').trim(),
       wanUrl: (input.wanUrl ?? '').trim(),
@@ -406,6 +419,7 @@ export class DeskDatabase {
     patch: Partial<{
       groupId: string;
       name: string;
+      icon: string;
       description: string;
       lanUrl: string;
       wanUrl: string;
@@ -422,7 +436,7 @@ export class DeskDatabase {
     this.db
       .prepare(
         `UPDATE services
-         SET group_id = ?, name = ?, description = ?, lan_url = ?, wan_url = ?,
+         SET group_id = ?, name = ?, icon = ?, description = ?, lan_url = ?, wan_url = ?,
              kind = ?, wan_available = ?, adapter_type = ?, adapter_config_json = ?,
              sort_order = ?, enabled = ?
          WHERE id = ?`
@@ -430,6 +444,7 @@ export class DeskDatabase {
       .run(
         patch.groupId ?? cur.groupId,
         patch.name !== undefined ? patch.name.trim() : cur.name,
+        patch.icon !== undefined ? patch.icon.trim() : cur.icon,
         patch.description !== undefined ? patch.description.trim() : cur.description,
         patch.lanUrl !== undefined ? patch.lanUrl.trim() : cur.lanUrl,
         patch.wanUrl !== undefined ? patch.wanUrl.trim() : cur.wanUrl,
@@ -492,8 +507,8 @@ export class DeskDatabase {
       );
       const insSvc = this.db.prepare(
         `INSERT INTO services
-          (id, group_id, name, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          (id, group_id, name, icon, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
 
       payload.groups.forEach((g, gi) => {
@@ -504,6 +519,7 @@ export class DeskDatabase {
             it.id || randomUUID(),
             gid,
             it.name,
+            it.icon ?? '',
             it.description ?? '',
             it.lanUrl ?? '',
             it.wanUrl ?? '',

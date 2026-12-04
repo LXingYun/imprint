@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { ServiceGroup, ServiceItem, ServiceTelemetry } from '../types';
-import { ArrowUpRightIcon, LockIcon, StatusDotIcon } from './Icons';
+import { ArrowUpRightIcon, LockIcon, MetricsIcon } from './Icons';
 
 interface DirectoryGridProps {
   groups: ServiceGroup[];
@@ -51,34 +52,35 @@ export function DirectoryGrid({
     }))
     .filter((g) => g.items.length > 0);
 
-  let metricsBtnLabel = '独立数据：开';
+  const metricsActive = metricsPref === 'force-open' || (metricsPref === 'auto' && !autoCollapsed);
+  let metricsTooltip = '独立数据：开（点击收起）';
   let showSignalDot = false;
   if (metricsPref === 'force-open') {
-    metricsBtnLabel = wouldOverflowWithMetrics ? '独立数据：已展开（超一屏 · 点击收起）' : '独立数据：开';
+    metricsTooltip = wouldOverflowWithMetrics ? '独立数据：已展开超一屏（点击恢复一屏）' : '独立数据：开（点击收起）';
     showSignalDot = wouldOverflowWithMetrics;
   } else if (metricsPref === 'force-closed') {
-    metricsBtnLabel = '独立数据：关';
+    metricsTooltip = '独立数据：关（点击开启）';
   } else if (autoCollapsed) {
-    metricsBtnLabel = '独立数据：自动收起（点此展开）';
+    metricsTooltip = '独立数据：已自动收起以严守一屏（点击展开并允许滚动）';
     showSignalDot = true;
   }
 
   return (
     <main aria-label="分类服务与书签目录" className="flex flex-col gap-2.5 min-h-0">
       <div className="flex flex-wrap items-center justify-between gap-2 strong-b shrink-0">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="f-serif pub-section-title m-0">服务与常用刊目</h2>
           <button
             type="button"
-            aria-pressed={metricsPref === 'force-open' || (metricsPref === 'auto' && !autoCollapsed)}
+            aria-pressed={metricsActive}
+            data-muted={String(!metricsActive)}
             onClick={onToggleMetrics}
-            className="pub-btn-ghost f-mono"
-            style={{ minHeight: '28px', padding: '2px 10px' }}
+            className="pub-btn-icon-sm"
+            title={metricsTooltip}
+            aria-label={metricsTooltip}
           >
-            {showSignalDot && (
-              <span className="w-1.5 h-1.5 rounded-full inline-block" style={{ background: 'var(--signal-led)' }} aria-hidden="true" />
-            )}
-            <span>{metricsBtnLabel}</span>
+            <MetricsIcon active={metricsActive} />
+            {showSignalDot && <span className="pub-icon-badge" aria-hidden="true" />}
           </button>
         </div>
 
@@ -148,6 +150,36 @@ export function DirectoryGrid({
   );
 }
 
+function ServiceIcon({ item, isLocked, degraded }: { item: ServiceItem; isLocked: boolean; degraded: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const cacheBust = encodeURIComponent(`${item.icon || ''}:${item.lanUrl || item.wanUrl || ''}`);
+  const initial = (item.name.trim()[0] || '?').toUpperCase();
+
+  return (
+    <span className="svc-icon-wrap" aria-hidden="true">
+      {!failed ? (
+        <img
+          src={`/api/icons/${encodeURIComponent(item.id)}?v=${cacheBust}`}
+          alt=""
+          width={16}
+          height={16}
+          loading="lazy"
+          className="svc-icon"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span className="svc-icon-fallback f-mono">{initial}</span>
+      )}
+      {!isLocked && item.kind === 'lan' && (
+        <span
+          className="svc-status-pip"
+          style={{ background: degraded ? 'var(--signal)' : 'var(--ok)' }}
+        />
+      )}
+    </span>
+  );
+}
+
 function DirectoryRow({
   item,
   netMode,
@@ -166,14 +198,25 @@ function DirectoryRow({
     <>
       <div className="flex items-center justify-between gap-2 w-full min-w-0">
         <div className="min-w-0 flex items-center gap-2 shrink-0">
-          <StatusDotIcon kind={item.kind} locked={isLocked} degraded={degraded} />
+          <ServiceIcon
+            key={`${item.icon || ''}|${item.lanUrl || ''}|${item.wanUrl || ''}`}
+            item={item}
+            isLocked={isLocked}
+            degraded={degraded}
+          />
           <span className="f-serif text-sm font-bold truncate">{item.name}</span>
         </div>
         <div className="min-w-0 flex items-center gap-1.5">
           <span className="f-mono text-xs truncate" style={{ color: 'var(--ink-muted)' }}>
             {hostTag}
           </span>
-          {!isLocked && <ArrowUpRightIcon />}
+          {isLocked ? (
+            <span className="shrink-0 inline-flex" style={{ color: 'var(--ink-muted)' }}>
+              <LockIcon size={11} />
+            </span>
+          ) : (
+            <ArrowUpRightIcon />
+          )}
         </div>
       </div>
 

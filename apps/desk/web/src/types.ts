@@ -34,6 +34,7 @@ export interface ServiceItem {
   id: string;
   groupId: string;
   name: string;
+  icon: string;
   description: string;
   lanUrl: string;
   wanUrl: string;

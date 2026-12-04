@@ -64,7 +64,7 @@ describe('Auth & Public Stealth Gate', () => {
     expect(body.agentEnabled).toBe(false);
     expect(body.settings.siteTitle).toBeTruthy();
 
-    for (const path of ['/api/telemetry', '/api/groups', '/api/backup/export', '/api/agent/sessions']) {
+    for (const path of ['/api/telemetry', '/api/icons/test-id', '/api/groups', '/api/backup/export', '/api/agent/sessions']) {
       const r = await app.request(path, { headers });
       expect(r.status).toBe(401);
     }

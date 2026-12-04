@@ -246,20 +246,6 @@ export function App() {
   }
 
   const agentName = boot.settings.agentDisplayName || 'Agent';
-  const totalEnabledCount = boot.groups.reduce((s, g) => s + g.items.filter((i) => i.enabled).length, 0);
-  const matchingCount = query.trim()
-    ? boot.groups.reduce(
-        (s, g) =>
-          s +
-          g.items.filter(
-            (i) =>
-              i.enabled &&
-              `${g.name} ${i.name} ${i.description} ${i.lanUrl} ${i.wanUrl}`.toLowerCase().includes(query.trim().toLowerCase())
-          ).length,
-        0
-      )
-    : totalEnabledCount;
-
   const activeEngineObj = boot.settings.searchEngines.find((e) => e.id === engineId) || boot.settings.searchEngines[0];
   const stageModeClass = activeMode === 'agent' ? 'strict-screen' : activeMode === 'editor' ? 'allow-overflow' : 'strict-screen';
 
@@ -336,7 +322,7 @@ export function App() {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={
                     boot.unlocked
-                      ? `输入关键词搜 ${activeEngineObj?.label || '全网'}，或筛选下方 ${totalEnabledCount} 个刊目...`
+                      ? `输入关键词搜 ${activeEngineObj?.label || '全网'}，或筛选下方服务...`
                       : `输入关键词检索 ${activeEngineObj?.label || '全网'}...`
                   }
                   className="flex-1 bg-transparent text-lg sm:text-xl f-serif focus:outline-none py-1.5 border-0"
@@ -389,14 +375,8 @@ export function App() {
                   )}
                 </div>
 
-                <div className="f-mono hidden sm:flex items-center gap-3" style={{ color: 'var(--ink-muted)' }}>
-                  {boot.unlocked ? (
-                    <>
-                      <span>{query.trim() ? `匹配 ${matchingCount} 项` : `${totalEnabledCount} 项刊目就绪`}</span>
-                      <span>·</span>
-                    </>
-                  ) : null}
-                  <span>按 / 或 Ctrl K 聚焦 · 回车直达</span>
+                <div className="f-mono hidden sm:flex items-center gap-2" style={{ color: 'var(--ink-muted)' }}>
+                  <span>按 / 或 Ctrl K 聚焦</span>
                 </div>
               </div>
             </form>

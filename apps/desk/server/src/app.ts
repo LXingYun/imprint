@@ -16,6 +16,7 @@ import {
 } from './middleware/auth.js';
 import type { TelemetryHub } from './telemetry/hub.js';
 import { proxyHermesRest } from './agent/hermes-proxy.js';
+import { IconCacheResolver } from './icons/resolver.js';
 
 const ADAPTER_TYPES: [AdapterType, ...AdapterType[]] = [
   'none',
@@ -40,6 +41,7 @@ const groupReorderSchema = z.object({ orderedIds: z.array(z.string().min(1)).min
 const serviceCreateSchema = z.object({
   groupId: z.string().min(1),
   name: z.string().min(1).max(80),
+  icon: z.string().max(300).optional(),
   description: z.string().max(200).optional(),
   lanUrl: z.string().max(400).optional(),
   wanUrl: z.string().max(400).optional(),
@@ -82,6 +84,7 @@ const backupImportSchema = z.object({
         z.object({
           id: z.string().optional(),
           name: z.string().min(1),
+          icon: z.string().optional(),
           description: z.string().optional(),
           lanUrl: z.string().optional(),
           wanUrl: z.string().optional(),
@@ -108,6 +111,7 @@ export interface AppDependencies {
 export function createApp(deps: AppDependencies) {
   const { config, db, telemetry } = deps;
   const rateLimiter = deps.rateLimiter ?? new UnlockRateLimiter(10, 15 * 60 * 1000);
+  const iconResolver = new IconCacheResolver(config.dataDir);
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
 
   const extractAuth = (c: { req: { raw: Request }; env?: { incoming?: IncomingMessage } }): AuthContext => {
@@ -215,12 +219,34 @@ export function createApp(deps: AppDependencies) {
   };
 
   app.use('/api/telemetry*', requireUnlocked as never);
+  app.use('/api/icons*', requireUnlocked as never);
   app.use('/api/groups*', requireUnlocked as never);
   app.use('/api/services*', requireUnlocked as never);
   app.use('/api/settings*', requireUnlocked as never);
   app.use('/api/backup*', requireUnlocked as never);
   app.use('/api/utils*', requireUnlocked as never);
   app.use('/api/agent*', requireUnlocked as never);
+
+  // Same-origin cached service icon endpoint (zero CDN dependency on client, stealth-protected)
+  app.get('/api/icons/:id', async (c) => {
+    const id = c.req.param('id');
+    const svc = db.listAllServices().find((s) => s.id === id);
+    if (!svc) return c.body(null, 404);
+    const resolved = await iconResolver.resolve(svc);
+    if (!resolved) return c.body(null, 404);
+    if (c.req.header('if-none-match') === resolved.etag) {
+      return c.body(null, 304);
+    }
+    return new Response(new Uint8Array(resolved.buffer), {
+      status: 200,
+      headers: {
+        'Content-Type': resolved.contentType,
+        'Cache-Control': 'public, max-age=604800',
+        ETag: resolved.etag,
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
 
   // Telemetry snapshot
   app.get('/api/telemetry', (c) => {
@@ -316,6 +342,7 @@ export function createApp(deps: AppDependencies) {
         items: g.items.map((it, si) => ({
           id: it.id || '',
           name: it.name,
+          icon: it.icon ?? '',
           description: it.description ?? '',
           lanUrl: it.lanUrl ?? '',
           wanUrl: it.wanUrl ?? '',

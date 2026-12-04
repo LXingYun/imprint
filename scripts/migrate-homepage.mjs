@@ -64,8 +64,13 @@ if (servicesPath && existsSync(servicesPath)) {
             if (svcName.trim().toLowerCase() === 'homepage') continue;
             const href = String(cfg.href || '');
             const isWeb = /^https?:\/\/(?!10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|127\.|localhost)/i.test(href);
+            const rawIcon = String(cfg.icon || '').trim();
+            const iconVal = rawIcon.startsWith('http')
+              ? rawIcon
+              : rawIcon.replace(/\.(png|svg|ico)$/i, '').replace(/^(mdi-|si-)/, '');
             items.push({
               name: svcName.trim(),
+              icon: iconVal,
               description: String(cfg.description || ''),
               lanUrl: href,
               wanUrl: isWeb ? href : '',
@@ -95,8 +100,15 @@ if (bookmarksPath && existsSync(bookmarksPath)) {
             const first = Array.isArray(arr) ? arr[0] : arr;
             const href = String(first?.href || '');
             if (!href) continue;
+            const rawIcon = String(first?.icon || '').trim();
+            const iconVal = rawIcon.startsWith('http')
+              ? rawIcon
+              : rawIcon.startsWith('si-')
+                ? rawIcon.slice(3)
+                : '';
             bookmarkItems.push({
               name: bmName.trim(),
+              icon: iconVal,
               description: catName.trim(),
               lanUrl: href,
               wanUrl: href,
@@ -144,14 +156,14 @@ try {
   const insGroup = db.prepare('INSERT INTO service_groups (id, name, sort_order, created_at) VALUES (?, ?, ?, ?)');
   const insSvc = db.prepare(
     `INSERT INTO services
-      (id, group_id, name, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, 1, ?)`
+      (id, group_id, name, icon, description, lan_url, wan_url, kind, wan_available, adapter_type, adapter_config_json, sort_order, enabled, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, 1, ?)`
   );
   groups.forEach((g, gi) => {
     const gid = randomUUID();
     insGroup.run(gid, g.name, gi, now);
     g.items.forEach((it, si) => {
-      insSvc.run(randomUUID(), gid, it.name, it.description, it.lanUrl, it.wanUrl, it.kind, it.wanAvailable ? 1 : 0, it.adapterType, si, now);
+      insSvc.run(randomUUID(), gid, it.name, it.icon || '', it.description, it.lanUrl, it.wanUrl, it.kind, it.wanAvailable ? 1 : 0, it.adapterType, si, now);
     });
   });
   if (Number.isFinite(weatherLat) && Number.isFinite(weatherLon)) {

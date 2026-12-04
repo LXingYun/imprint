@@ -108,6 +108,7 @@ export function EditorView({ groups, settings, onRefresh, onDone, onToast }: Edi
     setEditingService({
       groupId,
       name: '',
+      icon: '',
       description: '',
       lanUrl: '',
       wanUrl: '',
@@ -145,6 +146,7 @@ export function EditorView({ groups, settings, onRefresh, onDone, onToast }: Edi
       await api.createService({
         groupId: editingService.groupId,
         name: editingService.name.trim(),
+        icon: (editingService.icon || '').trim(),
         description: editingService.description || '',
         lanUrl: editingService.lanUrl || '',
         wanUrl: editingService.wanUrl || '',
@@ -443,6 +445,16 @@ export function EditorView({ groups, settings, onRefresh, onDone, onToast }: Edi
                   </select>
                 </label>
               </div>
+
+              <label className="space-y-1 text-xs f-mono block">
+                <span style={{ color: 'var(--ink-muted)' }}>图标标识 / URL（留空自动抓站点图标）</span>
+                <input
+                  className="pub-input f-mono"
+                  value={editingService.icon || ''}
+                  onChange={(e) => setEditingService({ ...editingService, icon: e.target.value })}
+                  placeholder="例如：emby / immich / https://...（留空自动抓取）"
+                />
+              </label>
 
               <label className="space-y-1 text-xs f-mono block">
                 <div className="flex items-center justify-between">

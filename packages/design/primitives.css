@@ -89,44 +89,7 @@ body {
   }
 }
 
-/* Hardware tactile LAN / WAN rocker switch */
-.rocker-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--rocker-track);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  min-height: 32px;
-  cursor: pointer;
-}
-
-.rocker-cap {
-  padding: 3px 9px;
-  border-radius: 2px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  transition: background-color 0.16s ease, color 0.16s ease;
-}
-
-.rocker-cap[data-active="true"] {
-  background: var(--btn-bg);
-  color: var(--btn-ink);
-}
-
-.rocker-cap[data-active="true"][data-wan="true"] {
-  background: var(--signal);
-  color: #ffffff;
-}
-
-.rocker-cap[data-active="false"] {
-  background: transparent;
-  color: var(--ink-muted);
-}
-
-/* Buttons */
+/* Primary & Ghost Buttons */
 .pub-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -153,7 +116,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 6px 10px;
   background: transparent;
   color: var(--ink);
   border: 1px solid var(--rule);
@@ -162,7 +125,7 @@ body {
   font-weight: 600;
   min-height: 32px;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
 }
 
 .pub-btn-ghost:hover {
@@ -173,6 +136,71 @@ body {
 .pub-btn-ghost[data-active="true"] {
   border-color: var(--signal);
   color: var(--signal);
+}
+
+/* Uniform square precision icon buttons (explicit 8px padding for clean craft floor) */
+.pub-btn-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.pub-btn-icon:hover {
+  border-color: var(--ink);
+  background: var(--paper-alt);
+}
+
+.pub-btn-icon[data-active="true"],
+.pub-btn-icon[data-wan="true"] {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: var(--signal-tint);
+}
+
+.pub-btn-icon-sm {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 8px;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.pub-btn-icon-sm:hover {
+  border-color: var(--ink);
+  background: var(--paper-alt);
+}
+
+.pub-btn-icon-sm[data-muted="true"] {
+  color: var(--ink-muted);
+}
+
+.pub-icon-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--signal-led);
+  pointer-events: none;
 }
 
 /* Engine selector tabs */
@@ -194,7 +222,7 @@ body {
   border-bottom-color: var(--signal);
 }
 
-/* Directory rows & single-line inline telemetry */
+/* Directory rows, grayscale-to-color service icons & single-line inline telemetry */
 .dir-row {
   display: flex;
   flex-direction: column;
@@ -211,6 +239,69 @@ body {
 .dir-row[aria-disabled="true"] { opacity: 0.62; cursor: not-allowed; }
 .dir-row[aria-disabled="true"]:hover { background-color: transparent; }
 
+.svc-icon-wrap {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.svc-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  display: block;
+  filter: grayscale(1) contrast(1.06);
+  opacity: 0.78;
+  transition: filter 0.18s ease, opacity 0.18s ease;
+}
+
+.dir-row:hover .svc-icon {
+  filter: grayscale(0) contrast(1);
+  opacity: 1;
+}
+
+.dir-row[aria-disabled="true"]:hover .svc-icon {
+  filter: grayscale(1) contrast(1.06);
+  opacity: 0.68;
+}
+
+.svc-icon-fallback {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink-muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  background: var(--paper-alt);
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+
+.dir-row:hover .svc-icon-fallback {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.svc-status-pip {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  border: 1.5px solid var(--paper);
+  box-sizing: content-box;
+  pointer-events: none;
+}
+
 .dir-arrow {
   color: var(--ink-muted);
   transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), color 0.15s ease;
@@ -221,7 +312,7 @@ body {
   align-items: baseline;
   flex-wrap: nowrap;
   gap: 6px;
-  padding-left: 20px;
+  padding-left: 26px;
   font-size: 12px;
   line-height: 1.35;
   overflow: hidden;
