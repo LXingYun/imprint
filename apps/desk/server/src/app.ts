@@ -15,7 +15,15 @@ import {
   type AuthContext,
 } from './middleware/auth.js';
 import type { TelemetryHub } from './telemetry/hub.js';
-import { proxyHermesRest } from './agent/hermes-proxy.js';
+import {
+  formatSessionExportMarkdown,
+  proxyHermesRest,
+  safeJsonParse,
+  sanitizeAgentModelSnapshot,
+  sanitizeExtensionsSnapshot,
+  sanitizeSkillsList,
+  type HermesRestProxyFn,
+} from './agent/hermes-proxy.js';
 import { IconCacheResolver } from './icons/resolver.js';
 
 const ADAPTER_TYPES: [AdapterType, ...AdapterType[]] = [
@@ -100,16 +108,55 @@ const backupImportSchema = z.object({
   ),
 });
 
+const agentNameParamRegex = /^[a-zA-Z0-9._:@-]{1,120}$/;
+const agentSourceFilterRegex = /^[a-zA-Z0-9_,-]{1,120}$/;
+
+const agentRenameSessionSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+});
+
+const agentModelDefaultSchema = z.object({
+  model: z.string().trim().min(1).max(160),
+  provider: z.string().trim().min(1).max(80).optional(),
+  reasoningEffort: z.enum(['none', 'low', 'medium', 'high', 'xhigh']).optional(),
+});
+
+const agentContextConfigSchema = z
+  .object({
+    configContextLength: z
+      .number()
+      .int()
+      .refine((v) => v === 0 || (v >= 8192 && v <= 2_000_000), {
+        message: '上下文上限需为 0（自动）或 8192 ~ 2000000 之间的整数',
+      })
+      .optional(),
+    compressionThreshold: z.number().min(0.1).max(0.95).optional(),
+  })
+  .refine((v) => v.configContextLength !== undefined || v.compressionThreshold !== undefined, {
+    message: '至少提供一项上下文参数',
+  });
+
+const agentSkillToggleSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  enabled: z.boolean(),
+});
+
+const agentToggleBoolSchema = z.object({
+  enabled: z.boolean(),
+});
+
 export interface AppDependencies {
   config: AppConfig;
   db: DeskDatabase;
   telemetry: TelemetryHub;
   rateLimiter?: UnlockRateLimiter;
   getRemoteAddress?: (c: { env?: { incoming?: IncomingMessage } }) => string | undefined;
+  hermesRestProxy?: HermesRestProxyFn;
 }
 
 export function createApp(deps: AppDependencies) {
   const { config, db, telemetry } = deps;
+  const hermesRest = deps.hermesRestProxy ?? proxyHermesRest;
   const rateLimiter = deps.rateLimiter ?? new UnlockRateLimiter(10, 15 * 60 * 1000);
   const iconResolver = new IconCacheResolver(config.dataDir);
   const app = new Hono<{ Variables: { auth: AuthContext } }>();
@@ -387,36 +434,76 @@ export function createApp(deps: AppDependencies) {
     }
   });
 
-  // Hermes Agent Authenticated REST Proxy
+  // Hermes Agent Authenticated REST Proxy (Explicit Allowlist Only)
   app.get('/api/agent/status', async (c) => {
-    const r = await proxyHermesRest(config, '/api/status');
+    const r = await hermesRest(config, '/api/status');
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
 
   app.get('/api/agent/sessions', async (c) => {
-    const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') || 40)));
+    const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') || 50)));
     const offset = Math.max(0, Number(c.req.query('offset') || 0));
     const q = (c.req.query('q') || '').trim();
-    const path = q
-      ? `/api/sessions/search?q=${encodeURIComponent(q)}&limit=${limit}`
-      : `/api/sessions?limit=${limit}&offset=${offset}&min_messages=0`;
-    const r = await proxyHermesRest(config, path);
+    const source = (c.req.query('source') || '').trim();
+    const sources = (c.req.query('sources') || '').trim();
+    const excludeSources = (c.req.query('exclude_sources') || '').trim();
+
+    if (
+      (source && !agentSourceFilterRegex.test(source)) ||
+      (sources && !agentSourceFilterRegex.test(sources)) ||
+      (excludeSources && !agentSourceFilterRegex.test(excludeSources))
+    ) {
+      return c.json({ error: 'INVALID_SOURCE_FILTER' }, 400);
+    }
+
+    let path: string;
+    if (q) {
+      const qs = new URLSearchParams({ q, limit: String(limit) });
+      if (source) qs.set('source', source);
+      path = `/api/sessions/search?${qs.toString()}`;
+    } else {
+      const qs = new URLSearchParams({ limit: String(limit), offset: String(offset), min_messages: '0' });
+      if (source) qs.set('source', source);
+      if (sources) qs.set('sources', sources);
+      if (excludeSources) qs.set('exclude_sources', excludeSources);
+      path = `/api/sessions?${qs.toString()}`;
+    }
+    const r = await hermesRest(config, path);
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
 
   app.get('/api/agent/sessions/:id/messages', async (c) => {
     const sid = encodeURIComponent(c.req.param('id'));
     const limit = Math.min(300, Math.max(1, Number(c.req.query('limit') || 200)));
-    const r = await proxyHermesRest(config, `/api/sessions/${sid}/messages?limit=${limit}`);
+    const r = await hermesRest(config, `/api/sessions/${sid}/messages?limit=${limit}`);
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
 
+  app.get('/api/agent/sessions/:id/export', async (c) => {
+    const rawId = c.req.param('id');
+    const sid = encodeURIComponent(rawId);
+    const r = await hermesRest(config, `/api/sessions/${sid}/export`);
+    if (r.status >= 400) {
+      return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+    }
+    const markdown = formatSessionExportMarkdown(r.body, r.contentType, rawId);
+    const safeFile = rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'session';
+    return new Response(markdown, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        'Content-Disposition': `attachment; filename="agent-${safeFile}.md"`,
+      },
+    });
+  });
+
   app.patch('/api/agent/sessions/:id', async (c) => {
+    const parsed = agentRenameSessionSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
     const sid = encodeURIComponent(c.req.param('id'));
-    const raw = await c.req.text();
-    const r = await proxyHermesRest(config, `/api/sessions/${sid}`, {
+    const r = await hermesRest(config, `/api/sessions/${sid}`, {
       method: 'PATCH',
-      body: raw,
+      body: JSON.stringify({ title: parsed.data.title }),
       contentType: 'application/json',
     });
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
@@ -424,7 +511,139 @@ export function createApp(deps: AppDependencies) {
 
   app.delete('/api/agent/sessions/:id', async (c) => {
     const sid = encodeURIComponent(c.req.param('id'));
-    const r = await proxyHermesRest(config, `/api/sessions/${sid}`, { method: 'DELETE' });
+    const r = await hermesRest(config, `/api/sessions/${sid}`, { method: 'DELETE' });
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.get('/api/agent/model', async (c) => {
+    const [infoRes, optsRes, customRes, cfgRes] = await Promise.all([
+      hermesRest(config, '/api/model/info'),
+      hermesRest(config, '/api/model/options'),
+      hermesRest(config, '/api/providers/custom-endpoints'),
+      hermesRest(config, '/api/config'),
+    ]);
+    if (infoRes.status >= 500 && optsRes.status >= 500) {
+      return c.json({ error: 'HERMES_UNREACHABLE' }, infoRes.status as never);
+    }
+    const snapshot = sanitizeAgentModelSnapshot(
+      safeJsonParse(infoRes.body),
+      safeJsonParse(optsRes.body),
+      safeJsonParse(customRes.body),
+      safeJsonParse(cfgRes.body)
+    );
+    return c.json(snapshot);
+  });
+
+  app.post('/api/agent/model/default', async (c) => {
+    const parsed = agentModelDefaultSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    const payload: Record<string, unknown> = {
+      scope: 'main',
+      provider: parsed.data.provider || 'custom',
+      model: parsed.data.model,
+    };
+    if (parsed.data.reasoningEffort) {
+      payload.reasoning_effort = parsed.data.reasoningEffort;
+    }
+    const r = await hermesRest(config, '/api/model/set', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      contentType: 'application/json',
+    });
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.put('/api/agent/context-config', async (c) => {
+    const parsed = agentContextConfigSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    const patch: Record<string, unknown> = {};
+    if (parsed.data.configContextLength !== undefined) {
+      patch.model_context_length = parsed.data.configContextLength;
+    }
+    if (parsed.data.compressionThreshold !== undefined) {
+      patch.compression = { threshold: parsed.data.compressionThreshold };
+    }
+    const r = await hermesRest(config, '/api/config', {
+      method: 'PUT',
+      body: JSON.stringify({ config: patch }),
+      contentType: 'application/json',
+    });
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.get('/api/agent/skills', async (c) => {
+    const r = await hermesRest(config, '/api/skills');
+    if (r.status >= 400) {
+      return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+    }
+    return c.json({ skills: sanitizeSkillsList(safeJsonParse(r.body)) });
+  });
+
+  app.put('/api/agent/skills/toggle', async (c) => {
+    const parsed = agentSkillToggleSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    const r = await hermesRest(config, '/api/skills/toggle', {
+      method: 'PUT',
+      body: JSON.stringify({ name: parsed.data.name, enabled: parsed.data.enabled }),
+      contentType: 'application/json',
+    });
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.get('/api/agent/extensions', async (c) => {
+    const [hubRes, toolsetsRes, mcpRes, cfgRes] = await Promise.all([
+      hermesRest(config, '/api/dashboard/plugins/hub'),
+      hermesRest(config, '/api/tools/toolsets'),
+      hermesRest(config, '/api/mcp/servers'),
+      hermesRest(config, '/api/config'),
+    ]);
+    if (hubRes.status >= 500 && toolsetsRes.status >= 500) {
+      return c.json({ error: 'HERMES_UNREACHABLE' }, hubRes.status as never);
+    }
+    const snapshot = sanitizeExtensionsSnapshot(
+      safeJsonParse(hubRes.body),
+      safeJsonParse(toolsetsRes.body),
+      safeJsonParse(mcpRes.body),
+      safeJsonParse(cfgRes.body)
+    );
+    return c.json(snapshot);
+  });
+
+  app.post('/api/agent/plugins/:name/toggle', async (c) => {
+    const rawName = c.req.param('name');
+    if (!agentNameParamRegex.test(rawName)) return c.json({ error: 'INVALID_NAME' }, 400);
+    const parsed = agentToggleBoolSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    const action = parsed.data.enabled ? 'enable' : 'disable';
+    const r = await hermesRest(config, `/api/dashboard/agent-plugins/${encodeURIComponent(rawName)}/${action}`, {
+      method: 'POST',
+    });
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.put('/api/agent/toolsets/:name', async (c) => {
+    const rawName = c.req.param('name');
+    if (!agentNameParamRegex.test(rawName)) return c.json({ error: 'INVALID_NAME' }, 400);
+    const parsed = agentToggleBoolSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    const r = await hermesRest(config, `/api/tools/toolsets/${encodeURIComponent(rawName)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: parsed.data.enabled }),
+      contentType: 'application/json',
+    });
+    return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
+  });
+
+  app.put('/api/agent/mcp/:name/enabled', async (c) => {
+    const rawName = c.req.param('name');
+    if (!agentNameParamRegex.test(rawName)) return c.json({ error: 'INVALID_NAME' }, 400);
+    const parsed = agentToggleBoolSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    const r = await hermesRest(config, `/api/mcp/servers/${encodeURIComponent(rawName)}/enabled`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: parsed.data.enabled }),
+      contentType: 'application/json',
+    });
     return c.body(r.body, r.status as never, { 'Content-Type': r.contentType });
   });
 

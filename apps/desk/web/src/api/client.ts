@@ -1,9 +1,14 @@
 import type {
+  AgentExtensionsSnapshot,
+  AgentModelSnapshot,
+  AgentSkillItem,
   BootstrapResponse,
   HermesMessageRecord,
   HermesSessionSummary,
+  ReasoningEffort,
   ServiceGroup,
   ServiceItem,
+  SessionSourceFilter,
   SiteSettings,
   TelemetryResponse,
 } from '../types';
@@ -78,14 +83,70 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
 
-  listAgentSessions: (q = '') =>
-    jsonFetch<{ sessions?: HermesSessionSummary[]; items?: HermesSessionSummary[] }>(
-      `/api/agent/sessions?limit=50${q ? `&q=${encodeURIComponent(q)}` : ''}`
-    ),
+  listAgentSessions: (q = '', sourceFilter: SessionSourceFilter = 'chat') => {
+    const qs = new URLSearchParams({ limit: '60' });
+    if (q.trim()) qs.set('q', q.trim());
+    if (sourceFilter === 'chat') {
+      qs.set('exclude_sources', 'cron');
+    } else if (sourceFilter === 'desktop') {
+      qs.set('sources', 'desktop,cli,tui,web');
+    } else if (sourceFilter === 'qqbot') {
+      qs.set('source', 'qqbot');
+    }
+    return jsonFetch<{ sessions?: HermesSessionSummary[]; items?: HermesSessionSummary[] }>(
+      `/api/agent/sessions?${qs.toString()}`
+    );
+  },
   getAgentMessages: (sessionId: string) =>
     jsonFetch<{ messages?: HermesMessageRecord[] }>(
       `/api/agent/sessions/${encodeURIComponent(sessionId)}/messages?limit=200`
     ),
+  renameAgentSession: (sessionId: string, title: string) =>
+    jsonFetch<unknown>(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }),
   deleteAgentSession: (sessionId: string) =>
     jsonFetch<unknown>(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  exportAgentSessionMarkdown: async (sessionId: string): Promise<string> => {
+    const res = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}/export`, { credentials: 'include' });
+    if (!res.ok) throw new Error(`导出失败 (${res.status})`);
+    return res.text();
+  },
+
+  getAgentModel: () => jsonFetch<AgentModelSnapshot>('/api/agent/model'),
+  setAgentDefaultModel: (payload: { model: string; provider?: string; reasoningEffort?: ReasoningEffort }) =>
+    jsonFetch<unknown>('/api/agent/model/default', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  saveAgentContextConfig: (payload: { configContextLength?: number; compressionThreshold?: number }) =>
+    jsonFetch<unknown>('/api/agent/context-config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  listAgentSkills: () => jsonFetch<{ skills: AgentSkillItem[] }>('/api/agent/skills'),
+  toggleAgentSkill: (name: string, enabled: boolean) =>
+    jsonFetch<unknown>('/api/agent/skills/toggle', {
+      method: 'PUT',
+      body: JSON.stringify({ name, enabled }),
+    }),
+
+  getAgentExtensions: () => jsonFetch<AgentExtensionsSnapshot>('/api/agent/extensions'),
+  toggleAgentPlugin: (name: string, enabled: boolean) =>
+    jsonFetch<unknown>(`/api/agent/plugins/${encodeURIComponent(name)}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+  toggleAgentToolset: (name: string, enabled: boolean) =>
+    jsonFetch<unknown>(`/api/agent/toolsets/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  toggleAgentMcp: (name: string, enabled: boolean) =>
+    jsonFetch<unknown>(`/api/agent/mcp/${encodeURIComponent(name)}/enabled`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
 };

@@ -7,10 +7,18 @@ export function SearchIcon({ size = 18 }: { size?: number }) {
   );
 }
 
-export function ArrowRightIcon() {
+export function ArrowRightIcon({ size = 13 }: { size?: number }) {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
       <path d="M3 8 H13 M9 4 L13 8 L9 12" />
+    </svg>
+  );
+}
+
+export function ArrowDownIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M8 3 V13 M4 9 L8 13 L12 9" />
     </svg>
   );
 }
@@ -69,17 +77,17 @@ export function LockIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-export function EditIcon() {
+export function EditIcon({ size = 15 }: { size?: number }) {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <path d="M11.5 2.5l2 2-7.5 7.5-3 .8.8-3 7.7-7.3z" />
     </svg>
   );
 }
 
-export function CheckIcon() {
+export function CheckIcon({ size = 15 }: { size?: number }) {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
       <path d="M3 8.5l3.2 3.2L13 4.8" />
     </svg>
   );
@@ -107,18 +115,89 @@ export function GripIcon() {
   );
 }
 
-export function PlusIcon() {
+export function PlusIcon({ size = 13 }: { size?: number }) {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
       <path d="M8 3v10M3 8h10" />
     </svg>
   );
 }
 
-export function TrashIcon() {
+export function TrashIcon({ size = 13 }: { size?: number }) {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
       <path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5v8.5h6V4.5" />
+    </svg>
+  );
+}
+
+export function SparkleIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <path d="M8 1.8 L9.5 6.5 L14.2 8 L9.5 9.5 L8 14.2 L6.5 9.5 L1.8 8 L6.5 6.5 Z" />
+    </svg>
+  );
+}
+
+export function ShieldIcon({ size = 14, alert = false }: { size?: number; alert?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <path d="M8 1.8 L13.2 3.8 V8.1 C13.2 11.2 10.9 13.3 8 14.3 C5.1 13.3 2.8 11.2 2.8 8.1 V3.8 Z" />
+      {alert ? (
+        <path d="M8 5.2 V8.6 M8 10.7 V11.2" strokeLinecap="round" />
+      ) : (
+        <path d="M5.7 8.1 L7.3 9.7 L10.5 6.4" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
+  );
+}
+
+export function ChevronDownIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <path d="M4.2 6.2 L8 10 L11.8 6.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function SlidersIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <path d="M2.5 4.5 H6.5 M9.5 4.5 H13.5 M2.5 11.5 H9.5 M12.5 11.5 H13.5" strokeLinecap="round" />
+      <circle cx="8" cy="4.5" r="1.5" />
+      <circle cx="11" cy="11.5" r="1.5" />
+    </svg>
+  );
+}
+
+export function DownloadIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" aria-hidden="true">
+      <path d="M8 2.5 V10.2 M5.2 7.5 L8 10.3 L10.8 7.5 M3 13 H13" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M4 4 L12 12 M12 4 L4 12" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function StopIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <rect x="4" y="4" width="8" height="8" rx="1" />
+    </svg>
+  );
+}
+
+export function SteerIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M3 4.5 V9.5 H12.5 M9.5 6.5 L12.5 9.5 L9.5 12.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

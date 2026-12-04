@@ -172,3 +172,89 @@ export interface HermesMessageRecord {
   reasoning_content?: string | null;
   timestamp?: number | string;
 }
+
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+
+export type SessionSourceFilter = 'chat' | 'desktop' | 'qqbot' | 'all';
+
+export interface AgentModelOption {
+  id: string;
+  provider: string;
+  label?: string;
+}
+
+export interface AgentModelSnapshot {
+  activeModel: string;
+  activeProvider: string;
+  effectiveContextLength: number;
+  autoContextLength: number;
+  configContextLength: number;
+  reasoningEffort: ReasoningEffort;
+  compressionThreshold: number;
+  options: AgentModelOption[];
+}
+
+export interface AgentSkillItem {
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+  locked: boolean;
+  usage: number;
+}
+
+export interface AgentPluginItem {
+  name: string;
+  description: string;
+  version: string;
+  source: string;
+  enabled: boolean;
+  critical: boolean;
+}
+
+export interface AgentToolsetItem {
+  name: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  available: boolean;
+  tools: string[];
+}
+
+export interface AgentMcpServerItem {
+  name: string;
+  enabled: boolean;
+  status: string;
+}
+
+export interface AgentExtensionsSnapshot {
+  plugins: AgentPluginItem[];
+  toolsets: AgentToolsetItem[];
+  mcpServers: AgentMcpServerItem[];
+}
+
+export interface SlashCompletionItem {
+  text: string;
+  display: string;
+  meta: string;
+  kind: 'command' | 'skill' | 'plugin' | 'local';
+}
+
+export interface SessionContextUsage {
+  usedTokens: number;
+  maxTokens: number;
+  percent: number;
+  calls: number;
+  categories?: Array<{ label: string; tokens: number }>;
+}
+
+export interface PendingAttachment {
+  id: string;
+  kind: 'image' | 'file';
+  name: string;
+  previewUrl?: string;
+  dataUrl: string;
+  base64?: string;
+  remotePath?: string;
+  refText?: string;
+}

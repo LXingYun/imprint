@@ -5,11 +5,327 @@ import type { AppConfig } from '../config.js';
 import { readHermesToken } from '../config.js';
 import { resolveAuthContext } from '../middleware/auth.js';
 
+export interface HermesRestResult {
+  status: number;
+  body: string;
+  contentType: string;
+}
+
+export type HermesRestProxyFn = (
+  config: AppConfig,
+  pathAndQuery: string,
+  init?: { method?: string; body?: string; contentType?: string }
+) => Promise<HermesRestResult>;
+
+export interface SanitizedModelOption {
+  id: string;
+  provider: string;
+  label?: string;
+}
+
+export interface SanitizedAgentModelSnapshot {
+  activeModel: string;
+  activeProvider: string;
+  effectiveContextLength: number;
+  autoContextLength: number;
+  configContextLength: number;
+  reasoningEffort: string;
+  compressionThreshold: number;
+  options: SanitizedModelOption[];
+}
+
+export interface SanitizedSkillItem {
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+  locked: boolean;
+  usage: number;
+}
+
+export interface SanitizedPluginItem {
+  name: string;
+  description: string;
+  version: string;
+  source: string;
+  enabled: boolean;
+  critical: boolean;
+}
+
+export interface SanitizedToolsetItem {
+  name: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  available: boolean;
+  tools: string[];
+}
+
+export interface SanitizedMcpServerItem {
+  name: string;
+  enabled: boolean;
+  status: string;
+}
+
+export interface SanitizedExtensionsSnapshot {
+  plugins: SanitizedPluginItem[];
+  toolsets: SanitizedToolsetItem[];
+  mcpServers: SanitizedMcpServerItem[];
+}
+
+const CRITICAL_PLUGIN_NAMES = new Set(['qqbot', 'telegram', 'discord', 'whatsapp', 'slack']);
+
+export function safeJsonParse(raw: string): unknown {
+  try {
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeAgentModelSnapshot(
+  modelInfoRaw: unknown,
+  modelOptionsRaw: unknown,
+  customEndpointsRaw: unknown,
+  configRaw: unknown
+): SanitizedAgentModelSnapshot {
+  const info = (modelInfoRaw && typeof modelInfoRaw === 'object' ? modelInfoRaw : {}) as Record<string, unknown>;
+  const opts = (modelOptionsRaw && typeof modelOptionsRaw === 'object' ? modelOptionsRaw : {}) as Record<string, unknown>;
+  const cfg = (configRaw && typeof configRaw === 'object' ? configRaw : {}) as Record<string, unknown>;
+  const compression = (cfg.compression && typeof cfg.compression === 'object' ? cfg.compression : {}) as Record<string, unknown>;
+  const agentCfg = (cfg.agent && typeof cfg.agent === 'object' ? cfg.agent : {}) as Record<string, unknown>;
+
+  const activeModel = String(info.model || opts.model || (typeof cfg.model === 'string' ? cfg.model : '') || '');
+  const activeProvider = String(info.provider || opts.provider || 'custom');
+  const autoContextLength = Number(info.auto_context_length) || 0;
+  const configContextLength = Number(info.config_context_length ?? cfg.model_context_length) || 0;
+  const effectiveContextLength = Number(info.effective_context_length) || configContextLength || autoContextLength || 0;
+
+  const rawEffort = String(agentCfg.reasoning_effort ?? cfg.reasoning_effort ?? 'medium').toLowerCase();
+  const reasoningEffort = ['none', 'low', 'medium', 'high', 'xhigh'].includes(rawEffort) ? rawEffort : 'medium';
+
+  const rawThreshold = Number(compression.threshold);
+  const compressionThreshold = Number.isFinite(rawThreshold) && rawThreshold >= 0.1 && rawThreshold <= 0.95 ? rawThreshold : 0.5;
+
+  const seen = new Set<string>();
+  const options: SanitizedModelOption[] = [];
+  const pushOption = (id: string, provider: string, label?: string) => {
+    const cleanId = id.trim();
+    if (!cleanId || seen.has(cleanId)) return;
+    seen.add(cleanId);
+    options.push({ id: cleanId, provider: provider.trim() || 'custom', ...(label ? { label } : {}) });
+  };
+
+  if (activeModel) {
+    pushOption(activeModel, activeProvider);
+  }
+
+  // Extract configured custom endpoints (without ever exposing api_key or base_url)
+  const endpointsList = Array.isArray(customEndpointsRaw)
+    ? customEndpointsRaw
+    : Array.isArray((customEndpointsRaw as Record<string, unknown> | null)?.endpoints)
+      ? ((customEndpointsRaw as Record<string, unknown>).endpoints as unknown[])
+      : [];
+
+  for (const ep of endpointsList) {
+    if (!ep || typeof ep !== 'object') continue;
+    const epObj = ep as Record<string, unknown>;
+    const epLabel = typeof epObj.name === 'string' ? epObj.name : undefined;
+    if (typeof epObj.model === 'string' && epObj.model.trim()) {
+      pushOption(epObj.model, 'custom', epLabel);
+    }
+    if (Array.isArray(epObj.models)) {
+      for (const m of epObj.models) {
+        if (typeof m === 'string') {
+          pushOption(m, 'custom', epLabel);
+        } else if (m && typeof m === 'object') {
+          const mObj = m as Record<string, unknown>;
+          const mid = String(mObj.id || mObj.name || '');
+          if (mid) pushOption(mid, 'custom', epLabel);
+        }
+      }
+    }
+  }
+
+  // Extract configured built-in providers from /api/model/options
+  const providersList = Array.isArray(opts.providers) ? opts.providers : [];
+  for (const p of providersList) {
+    if (!p || typeof p !== 'object') continue;
+    const pObj = p as Record<string, unknown>;
+    if (!pObj.configured && pObj.id !== activeProvider) continue;
+    const pid = String(pObj.id || 'custom');
+    const models = Array.isArray(pObj.models) ? pObj.models : [];
+    for (const m of models) {
+      if (typeof m === 'string') {
+        pushOption(m, pid);
+      } else if (m && typeof m === 'object') {
+        const mObj = m as Record<string, unknown>;
+        const mid = String(mObj.id || mObj.name || '');
+        if (mid) pushOption(mid, pid);
+      }
+    }
+  }
+
+  return {
+    activeModel,
+    activeProvider,
+    effectiveContextLength,
+    autoContextLength,
+    configContextLength,
+    reasoningEffort,
+    compressionThreshold,
+    options,
+  };
+}
+
+export function sanitizeSkillsList(raw: unknown): SanitizedSkillItem[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as Record<string, unknown> | null)?.skills)
+      ? ((raw as Record<string, unknown>).skills as unknown[])
+      : [];
+  const out: SanitizedSkillItem[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    const name = String(s.name || '').trim();
+    if (!name) continue;
+    out.push({
+      name,
+      description: String(s.description || '').slice(0, 260),
+      category: String(s.category || 'general'),
+      enabled: s.enabled !== false,
+      locked: Boolean(s.locked),
+      usage: Number(s.usage) || 0,
+    });
+  }
+  return out;
+}
+
+export function sanitizeExtensionsSnapshot(
+  pluginsHubRaw: unknown,
+  toolsetsRaw: unknown,
+  mcpRaw: unknown,
+  configRaw: unknown
+): SanitizedExtensionsSnapshot {
+  const cfg = (configRaw && typeof configRaw === 'object' ? configRaw : {}) as Record<string, unknown>;
+  const cfgPlugins = (cfg.plugins && typeof cfg.plugins === 'object' ? cfg.plugins : {}) as Record<string, unknown>;
+  const enabledCfgSet = new Set(Array.isArray(cfgPlugins.enabled) ? cfgPlugins.enabled.map(String) : []);
+  const disabledCfgSet = new Set(Array.isArray(cfgPlugins.disabled) ? cfgPlugins.disabled.map(String) : []);
+
+  const hubObj = (pluginsHubRaw && typeof pluginsHubRaw === 'object' ? pluginsHubRaw : {}) as Record<string, unknown>;
+  const hubList = Array.isArray(hubObj.plugins) ? hubObj.plugins : Array.isArray(pluginsHubRaw) ? pluginsHubRaw : [];
+
+  const pluginMap = new Map<string, SanitizedPluginItem>();
+  for (const p of hubList) {
+    if (!p || typeof p !== 'object') continue;
+    const obj = p as Record<string, unknown>;
+    const name = String(obj.name || '').trim();
+    if (!name) continue;
+    const status = String(obj.runtime_status || '').toLowerCase();
+    const enabled = status ? status === 'enabled' || status === 'active' : !disabledCfgSet.has(name);
+    pluginMap.set(name, {
+      name,
+      description: String(obj.description || '').slice(0, 240),
+      version: String(obj.version || ''),
+      source: String(obj.source || 'bundled'),
+      enabled,
+      critical: CRITICAL_PLUGIN_NAMES.has(name.toLowerCase()),
+    });
+  }
+
+  for (const name of [...enabledCfgSet, ...disabledCfgSet]) {
+    const clean = name.trim();
+    if (!clean || pluginMap.has(clean)) continue;
+    pluginMap.set(clean, {
+      name: clean,
+      description: CRITICAL_PLUGIN_NAMES.has(clean.toLowerCase()) ? '核心消息通道插件（停用将中断对应通道）' : '已配置 Agent 插件',
+      version: '',
+      source: 'configured',
+      enabled: enabledCfgSet.has(clean) && !disabledCfgSet.has(clean),
+      critical: CRITICAL_PLUGIN_NAMES.has(clean.toLowerCase()),
+    });
+  }
+
+  // Put critical / user-configured plugins first, then enabled, then alphabetical
+  const plugins = [...pluginMap.values()].sort((a, b) => {
+    if (a.critical !== b.critical) return a.critical ? -1 : 1;
+    if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  const tsList = Array.isArray(toolsetsRaw)
+    ? toolsetsRaw
+    : Array.isArray((toolsetsRaw as Record<string, unknown> | null)?.toolsets)
+      ? ((toolsetsRaw as Record<string, unknown>).toolsets as unknown[])
+      : [];
+  const toolsets: SanitizedToolsetItem[] = [];
+  for (const t of tsList) {
+    if (!t || typeof t !== 'object') continue;
+    const obj = t as Record<string, unknown>;
+    const name = String(obj.name || obj.id || '').trim();
+    if (!name) continue;
+    toolsets.push({
+      name,
+      label: String(obj.label || name),
+      description: String(obj.description || '').slice(0, 200),
+      enabled: Boolean(obj.enabled),
+      available: obj.available !== false,
+      tools: Array.isArray(obj.tools) ? obj.tools.map(String).slice(0, 12) : [],
+    });
+  }
+
+  const mcpObj = (mcpRaw && typeof mcpRaw === 'object' ? mcpRaw : {}) as Record<string, unknown>;
+  const mcpList = Array.isArray(mcpObj.servers) ? mcpObj.servers : Array.isArray(mcpRaw) ? mcpRaw : [];
+  const mcpServers: SanitizedMcpServerItem[] = [];
+  for (const m of mcpList) {
+    if (!m || typeof m !== 'object') continue;
+    const obj = m as Record<string, unknown>;
+    const name = String(obj.name || obj.id || '').trim();
+    if (!name) continue;
+    mcpServers.push({
+      name,
+      enabled: obj.enabled !== false,
+      status: String(obj.status || (obj.enabled === false ? 'disabled' : 'configured')),
+    });
+  }
+
+  return { plugins, toolsets, mcpServers };
+}
+
+export function formatSessionExportMarkdown(rawBody: string, contentType: string, fallbackTitle: string): string {
+  if (!contentType.includes('json')) {
+    return rawBody;
+  }
+  const parsed = safeJsonParse(rawBody);
+  if (!parsed || typeof parsed !== 'object') {
+    return rawBody;
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (typeof obj.markdown === 'string') return obj.markdown;
+  if (typeof obj.content === 'string') return obj.content;
+  const title = String(obj.title || fallbackTitle || '会话记录');
+  const msgs = Array.isArray(obj.messages) ? obj.messages : [];
+  if (msgs.length === 0) return rawBody;
+
+  const lines: string[] = [`# ${title}`, ''];
+  for (const m of msgs) {
+    if (!m || typeof m !== 'object') continue;
+    const rec = m as Record<string, unknown>;
+    const role = String(rec.role || '');
+    if (role !== 'user' && role !== 'assistant') continue;
+    const text = typeof rec.content === 'string' ? rec.content.trim() : '';
+    if (!text) continue;
+    lines.push(role === 'user' ? '## 用户' : '## 助手', '', text, '');
+  }
+  return lines.join('\n');
+}
+
 export async function proxyHermesRest(
   config: AppConfig,
   pathAndQuery: string,
   init: { method?: string; body?: string; contentType?: string } = {}
-): Promise<{ status: number; body: string; contentType: string }> {
+): Promise<HermesRestResult> {
   if (!config.hermesUrl) {
     return { status: 503, body: JSON.stringify({ error: 'HERMES_NOT_CONFIGURED' }), contentType: 'application/json' };
   }
