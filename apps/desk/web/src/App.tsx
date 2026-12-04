@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from './api/client';
-import type { BootstrapResponse, TelemetryResponse } from './types';
+import type { BootstrapResponse, ServiceItem, TelemetryResponse } from './types';
 import { Masthead } from './components/Masthead';
 import { InstrumentBand } from './components/InstrumentBand';
 import { DirectoryGrid } from './components/DirectoryGrid';
@@ -8,6 +9,25 @@ import { StealthUnlockModal } from './components/StealthUnlockModal';
 import { AgentMorphView } from './components/AgentMorphView';
 import { EditorView } from './components/EditorView';
 import { ArrowRightIcon, SearchIcon } from './components/Icons';
+
+function runViewTransition(update: () => void) {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (!reduced && typeof doc.startViewTransition === 'function') {
+    doc.startViewTransition(() => {
+      flushSync(update);
+    });
+  } else {
+    update();
+  }
+}
+
+function isEditableElement(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return (el as HTMLElement).isContentEditable;
+}
 
 export function App() {
   const [boot, setBoot] = useState<BootstrapResponse | null>(null);
@@ -32,6 +52,9 @@ export function App() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const animateNextMetricsRef = useRef(false);
+  const metricsRafRef = useRef<number | null>(null);
+  const metricsAnimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -88,48 +111,86 @@ export function App() {
     return () => clearInterval(id);
   }, [boot?.unlocked, netMode, loadTelemetry]);
 
-  // Zero-flicker synchronous single-screen fit measurement
+  // Zero-flicker synchronous single-screen fit measurement + damped manual expand/collapse
   const recalcDeskFit = useCallback(() => {
     const el = stageRef.current;
     if (!el || activeMode !== 'desk' || !boot?.unlocked) return;
 
-    const isDesktopStrict = window.matchMedia('(min-width: 1024px)').matches;
-    if (!isDesktopStrict) {
-      el.classList.remove('strict-screen', 'allow-overflow', 'dir-inner-scroll');
-      el.classList.toggle('metrics-collapsed', metricsPref === 'force-closed');
-      setAutoCollapsed(false);
-      setWouldOverflowWithMetrics(false);
-      return;
+    if (metricsRafRef.current !== null) {
+      cancelAnimationFrame(metricsRafRef.current);
+      metricsRafRef.current = null;
+    }
+    if (metricsAnimTimerRef.current) {
+      clearTimeout(metricsAnimTimerRef.current);
+      metricsAnimTimerRef.current = null;
     }
 
-    el.classList.add('strict-screen');
-    el.classList.remove('metrics-collapsed', 'allow-overflow', 'dir-inner-scroll');
+    const wasCollapsed = el.classList.contains('metrics-collapsed');
+    const shouldAnimate =
+      animateNextMetricsRef.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    animateNextMetricsRef.current = false;
 
-    const overflowsWithMetrics = el.scrollHeight > el.clientHeight + 2;
-    setWouldOverflowWithMetrics(overflowsWithMetrics);
+    el.classList.remove('metrics-animating');
 
-    if (metricsPref === 'force-open') {
+    const isDesktopStrict = window.matchMedia('(min-width: 1024px)').matches;
+    let shouldCollapse = false;
+
+    if (!isDesktopStrict) {
+      el.classList.remove('strict-screen', 'allow-overflow', 'dir-inner-scroll');
+      shouldCollapse = metricsPref === 'force-closed';
       setAutoCollapsed(false);
-      if (overflowsWithMetrics) {
-        el.classList.remove('strict-screen');
-        el.classList.add('allow-overflow');
-      }
-    } else if (metricsPref === 'force-closed') {
-      setAutoCollapsed(false);
-      el.classList.add('metrics-collapsed');
-      if (el.scrollHeight > el.clientHeight + 2) {
-        el.classList.add('dir-inner-scroll');
-      }
+      setWouldOverflowWithMetrics(false);
     } else {
-      if (overflowsWithMetrics) {
-        setAutoCollapsed(true);
+      el.classList.add('strict-screen');
+      el.classList.remove('metrics-collapsed', 'allow-overflow', 'dir-inner-scroll');
+
+      const overflowsWithMetrics = el.scrollHeight > el.clientHeight + 2;
+      setWouldOverflowWithMetrics(overflowsWithMetrics);
+
+      if (metricsPref === 'force-open') {
+        setAutoCollapsed(false);
+        shouldCollapse = false;
+        if (overflowsWithMetrics) {
+          el.classList.remove('strict-screen');
+          el.classList.add('allow-overflow');
+        }
+      } else if (metricsPref === 'force-closed') {
+        setAutoCollapsed(false);
+        shouldCollapse = true;
         el.classList.add('metrics-collapsed');
         if (el.scrollHeight > el.clientHeight + 2) {
           el.classList.add('dir-inner-scroll');
         }
       } else {
-        setAutoCollapsed(false);
+        if (overflowsWithMetrics) {
+          setAutoCollapsed(true);
+          shouldCollapse = true;
+          el.classList.add('metrics-collapsed');
+          if (el.scrollHeight > el.clientHeight + 2) {
+            el.classList.add('dir-inner-scroll');
+          }
+        } else {
+          setAutoCollapsed(false);
+          shouldCollapse = false;
+        }
       }
+    }
+
+    if (shouldAnimate && wasCollapsed !== shouldCollapse) {
+      // Lock the starting frame, enable CSS Grid damping, then transition on next frame
+      el.classList.toggle('metrics-collapsed', wasCollapsed);
+      void el.offsetHeight;
+      el.classList.add('metrics-animating');
+      metricsRafRef.current = requestAnimationFrame(() => {
+        metricsRafRef.current = null;
+        el.classList.toggle('metrics-collapsed', shouldCollapse);
+        metricsAnimTimerRef.current = setTimeout(() => {
+          el.classList.remove('metrics-animating');
+          metricsAnimTimerRef.current = null;
+        }, 240);
+      });
+    } else {
+      el.classList.toggle('metrics-collapsed', shouldCollapse);
     }
   }, [activeMode, boot?.unlocked, metricsPref]);
 
@@ -140,18 +201,22 @@ export function App() {
   useEffect(() => {
     const onResize = () => requestAnimationFrame(recalcDeskFit);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (metricsRafRef.current !== null) cancelAnimationFrame(metricsRafRef.current);
+      if (metricsAnimTimerRef.current) clearTimeout(metricsAnimTimerRef.current);
+    };
   }, [recalcDeskFit]);
 
-  // Global keyboard shortcuts: / or Ctrl+K focuses search; Esc returns or clears
+  // Global keyboard shortcuts: IME-safe, modal-safe; / or Ctrl+K focuses search; Esc clears
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showUnlockModal && e.key === 'Escape') {
-        setShowUnlockModal(false);
-        return;
-      }
-      if (activeMode === 'agent' && e.key === 'Escape') {
-        setActiveMode('desk');
+      if (e.isComposing || e.keyCode === 229) return;
+      if (showUnlockModal) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setShowUnlockModal(false);
+        }
         return;
       }
       if (activeMode !== 'desk') return;
@@ -159,7 +224,7 @@ export function App() {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
-      } else if (e.key === '/' && document.activeElement !== searchInputRef.current) {
+      } else if (e.key === '/' && !isEditableElement(document.activeElement)) {
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
@@ -175,6 +240,7 @@ export function App() {
   }, [activeMode, query, showUnlockModal]);
 
   const handleToggleMetrics = () => {
+    animateNextMetricsRef.current = true;
     if (metricsPref === 'force-open') {
       setMetricsPref('auto');
       showToast('已恢复严守一屏自适应模式');
@@ -188,51 +254,95 @@ export function App() {
     }
   };
 
-  const handleEnterAgent = (prefill = '') => {
-    if (!boot?.unlocked || !boot.agentEnabled) return;
-    setAgentInitialPrompt(prefill);
-    setActiveMode('agent');
-    setQuery('');
-  };
+  const handleEnterAgent = useCallback(
+    (prefill = '') => {
+      if (!boot?.unlocked || !boot.agentEnabled) return;
+      runViewTransition(() => {
+        setAgentInitialPrompt(prefill);
+        setActiveMode('agent');
+        setQuery('');
+      });
+    },
+    [boot?.unlocked, boot?.agentEnabled]
+  );
+
+  const handleBackToDesk = useCallback(() => {
+    if (activeMode === 'agent') {
+      runViewTransition(() => {
+        setActiveMode('desk');
+      });
+    } else {
+      setActiveMode('desk');
+    }
+  }, [activeMode]);
+
+  // First active local service matching current search query (explicitly surfaced in UI before Enter)
+  const primaryLocalMatch = useMemo<ServiceItem | null>(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle || !boot?.unlocked || boot.groups.length === 0) return null;
+    for (const g of boot.groups) {
+      for (const it of g.items) {
+        if (!it.enabled) continue;
+        const locked = netMode === 'wan' && !it.wanAvailable;
+        if (locked) continue;
+        if (`${g.name} ${it.name} ${it.description} ${it.lanUrl} ${it.wanUrl}`.toLowerCase().includes(needle)) {
+          const url = netMode === 'lan' ? it.lanUrl || it.wanUrl : it.wanUrl || it.lanUrl;
+          if (url) return it;
+        }
+      }
+    }
+    return null;
+  }, [boot?.unlocked, boot?.groups, query, netMode]);
+
+  const openWebSearch = useCallback(
+    (q: string) => {
+      const engines = boot?.settings.searchEngines || [];
+      const activeEngine = engines.find((en) => en.id === engineId) || engines[0];
+      if (activeEngine) {
+        const target = activeEngine.urlTemplate.replace('{q}', encodeURIComponent(q));
+        window.open(target, '_blank', 'noopener,noreferrer');
+      }
+    },
+    [boot?.settings.searchEngines, engineId]
+  );
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
     const q = query.trim();
     if (!q) return;
 
-    // If unlocked and query matches a local service directly, open the first active match
-    if (boot?.unlocked && boot.groups.length > 0) {
-      const needle = q.toLowerCase();
-      for (const g of boot.groups) {
-        for (const it of g.items) {
-          if (!it.enabled) continue;
-          const locked = netMode === 'wan' && !it.wanAvailable;
-          if (locked) continue;
-          if (`${g.name} ${it.name} ${it.lanUrl} ${it.wanUrl}`.toLowerCase().includes(needle)) {
-            const url = netMode === 'lan' ? it.lanUrl || it.wanUrl : it.wanUrl || it.lanUrl;
-            if (url) {
-              window.open(url, '_blank', 'noopener,noreferrer');
-              return;
-            }
-          }
-        }
+    if (primaryLocalMatch) {
+      const url =
+        netMode === 'lan'
+          ? primaryLocalMatch.lanUrl || primaryLocalMatch.wanUrl
+          : primaryLocalMatch.wanUrl || primaryLocalMatch.lanUrl;
+      if (url) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return;
       }
     }
 
-    const engines = boot?.settings.searchEngines || [];
-    const activeEngine = engines.find((en) => en.id === engineId) || engines[0];
-    if (activeEngine) {
-      const target = activeEngine.urlTemplate.replace('{q}', encodeURIComponent(q));
-      window.open(target, '_blank', 'noopener,noreferrer');
+    openWebSearch(q);
+  };
+
+  const handleSearchInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && e.shiftKey && query.trim()) {
+      e.preventDefault();
+      openWebSearch(query.trim());
     }
   };
 
   const handleLogout = async () => {
-    await api.logout();
-    setTelemetry(null);
-    setActiveMode('desk');
-    await loadBootstrap();
-    showToast('已锁定并回归公网隐身态');
+    try {
+      await api.logout();
+      setTelemetry(null);
+      setActiveMode('desk');
+      await loadBootstrap();
+      showToast('已锁定并回归公网隐身态');
+    } catch {
+      showToast('锁定失败，请稍候重试');
+    }
   };
 
   if (!boot) {
@@ -275,7 +385,7 @@ export function App() {
         }}
         onToggleTheme={() => setTheme((t) => (t === 'day' ? 'dark' : 'day'))}
         onToggleEditor={() => setActiveMode((m) => (m === 'editor' ? 'desk' : 'editor'))}
-        onExitToDesk={() => setActiveMode('desk')}
+        onExitToDesk={handleBackToDesk}
         onOpenUnlock={() => setShowUnlockModal(true)}
         onLogout={() => void handleLogout()}
       />
@@ -298,7 +408,8 @@ export function App() {
           agentName={agentName}
           initialPrompt={agentInitialPrompt}
           onConsumeInitialPrompt={() => setAgentInitialPrompt('')}
-          onBackToDesk={() => setActiveMode('desk')}
+          onBackToDesk={handleBackToDesk}
+          onToast={showToast}
         />
       ) : (
         /* VIEW C: 3-Stage Single-Screen Startpage (OR Public Stealth Mode when !unlocked) */
@@ -309,7 +420,7 @@ export function App() {
               <label htmlFor="desk-search-input" className="sr-only">
                 搜索全网或筛选刊目
               </label>
-              <div className="flex items-center gap-3 search-rail">
+              <div className="desk-composer-anchor flex items-center gap-3 search-rail">
                 <span className="shrink-0 inline-flex" style={{ color: 'var(--signal)' }}>
                   <SearchIcon size={19} />
                 </span>
@@ -320,6 +431,7 @@ export function App() {
                   autoComplete="off"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={handleSearchInputKeyDown}
                   placeholder={
                     boot.unlocked
                       ? `输入关键词搜 ${activeEngineObj?.label || '全网'}，或筛选下方服务...`
@@ -338,9 +450,21 @@ export function App() {
                     ESC
                   </button>
                 )}
-                <button type="submit" className="pub-btn-primary f-mono shrink-0">
+                <button
+                  type="submit"
+                  className="pub-btn-primary f-mono shrink-0"
+                  title={
+                    primaryLocalMatch
+                      ? `回车打开「${primaryLocalMatch.name}」· Shift+Enter 搜 ${activeEngineObj?.label || '全网'}`
+                      : `使用 ${activeEngineObj?.label || '全网'} 检索`
+                  }
+                >
                   <span className="w-1.5 h-1.5 rounded-full inline-block" style={{ background: 'var(--signal-led)' }} aria-hidden="true" />
-                  <span>搜索</span>
+                  {primaryLocalMatch ? (
+                    <span className="truncate max-w-[140px]">打开 {primaryLocalMatch.name}</span>
+                  ) : (
+                    <span>搜索</span>
+                  )}
                   <ArrowRightIcon />
                 </button>
               </div>
@@ -375,7 +499,12 @@ export function App() {
                   )}
                 </div>
 
-                <div className="f-mono hidden sm:flex items-center gap-2" style={{ color: 'var(--ink-muted)' }}>
+                <div className="f-mono hidden sm:flex items-center gap-3" style={{ color: 'var(--ink-muted)' }}>
+                  {primaryLocalMatch && (
+                    <span style={{ color: 'var(--signal)' }}>
+                      Shift+Enter 搜 {activeEngineObj?.label || '全网'}
+                    </span>
+                  )}
                   <span>按 / 或 Ctrl K 聚焦</span>
                 </div>
               </div>
@@ -402,6 +531,7 @@ export function App() {
                 metricsPref={metricsPref}
                 autoCollapsed={autoCollapsed}
                 wouldOverflowWithMetrics={wouldOverflowWithMetrics}
+                highlightedItemId={primaryLocalMatch?.id ?? null}
                 onToggleMetrics={handleToggleMetrics}
               />
 

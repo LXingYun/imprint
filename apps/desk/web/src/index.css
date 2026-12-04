@@ -42,6 +42,7 @@
 
 .desk-stage-top {
   flex: 0 0 auto;
+  view-transition-name: desk-masthead;
 }
 
 .desk-stage-search {
@@ -50,7 +51,6 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  transition: min-height 0.25s ease;
 }
 
 .desk-stage-bottom {
@@ -59,10 +59,22 @@
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  view-transition-name: desk-bottom;
 }
 
-.desk-stage.metrics-collapsed .svc-inline {
-  display: none;
+/* Shared-element View Transition anchors for Desk <-> Agent in-place morph */
+.desk-composer-anchor {
+  view-transition-name: desk-composer;
+}
+
+.desk-stage.metrics-animating .svc-inline-wrap {
+  transition: grid-template-rows 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.16s ease;
+}
+
+.desk-stage.metrics-collapsed .svc-inline-wrap {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .desk-stage.metrics-collapsed .dir-row {
@@ -71,12 +83,14 @@
 
 /* Agent Morph Space (In-Place Full Height) */
 .agent-shell {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   gap: 0;
   border-top: 1px solid var(--rule);
   margin-top: -2px;
+  transition: border-color 0.24s ease;
 }
 
 .agent-sidebar {
@@ -88,19 +102,48 @@
   flex-direction: column;
   gap: 10px;
   min-height: 0;
+  transition: background-color 0.24s ease, border-color 0.24s ease;
 }
 
-@media (max-width: 900px) {
+@media (min-width: 1024px) {
+  .agent-sidebar {
+    view-transition-name: agent-sidebar;
+  }
+}
+
+/* Unified responsive drawer below lg (1024px) — eliminates 768px-900px overlap collision */
+@media (max-width: 1023px) {
   .agent-sidebar {
     position: fixed;
     left: 0;
     top: 0;
     bottom: 0;
-    z-index: 40;
+    width: min(296px, 84vw);
+    z-index: 45;
     background: var(--paper);
     padding: 16px;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.22);
+    border-right: 1.5px solid var(--rule-strong);
+    box-shadow: 8px 0 28px rgba(0, 0, 0, 0.28);
+    transform: translateX(-100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0.24s, background-color 0.24s ease;
   }
+
+  .agent-sidebar[data-open="true"] {
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+    transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0s, background-color 0.24s ease;
+  }
+}
+
+.agent-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 16, 14, 0.48);
+  animation: pub-fade-in 0.16s ease;
 }
 
 .agent-main {
@@ -112,7 +155,7 @@
   padding: 14px 0 0 20px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .agent-main {
     padding-left: 0;
   }
@@ -156,7 +199,7 @@
   text-underline-offset: 3px;
 }
 
-/* Modal backdrop */
+/* Modal backdrop & card */
 .pub-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -166,6 +209,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
+  animation: pub-fade-in 0.15s ease;
 }
 
 .pub-modal-card {
@@ -174,4 +218,74 @@
   background: var(--paper);
   border: 1.5px solid var(--rule-strong);
   padding: 20px 22px;
+  animation: pub-dialog-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.24s ease, border-color 0.24s ease;
+}
+
+/* Native View Transitions choreography for Desk <-> Agent spatial morph */
+@keyframes vt-bottom-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(14px); }
+}
+
+@keyframes vt-bottom-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes vt-sidebar-in {
+  from { opacity: 0; transform: translateX(-20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes vt-sidebar-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(-16px); }
+}
+
+::view-transition-group(desk-masthead) {
+  animation: none;
+}
+
+::view-transition-group(desk-composer) {
+  animation-duration: 0.32s;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+::view-transition-old(desk-bottom) {
+  animation: vt-bottom-out 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+::view-transition-new(desk-bottom) {
+  animation: vt-bottom-in 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+::view-transition-new(agent-sidebar) {
+  animation: vt-sidebar-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+::view-transition-old(agent-sidebar) {
+  animation: vt-sidebar-out 0.16s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-stage.metrics-animating .svc-inline-wrap {
+    transition: opacity 0.12s ease;
+  }
+  .agent-sidebar {
+    transition: opacity 0.12s ease, visibility 0s linear 0.12s;
+  }
+  .agent-sidebar[data-open="true"] {
+    transition: opacity 0.12s ease, visibility 0s linear 0s;
+  }
+  .pub-modal-card {
+    animation: pub-fade-in 0.12s ease;
+  }
+  ::view-transition-group(*) {
+    animation-duration: 0.01ms !important;
+  }
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.12s !important;
+  }
 }

@@ -40,21 +40,30 @@ export function InstrumentBand({ nodes, fan, array, docker, netMode, updatedAt }
               className="grid gap-2.5"
               style={{ gridTemplateColumns: `repeat(${Math.min(5, Math.max(2, nodes.length))}, minmax(0, 1fr))` }}
             >
-              {nodes.slice(0, 5).map((n) => {
+              {nodes.slice(0, 5).map((n, idx) => {
                 const isUp = n.status === 'up';
                 const pct = Math.max(4, Math.min(100, Math.max(n.cpuPct, n.memPct)));
-                const barColor = !isUp ? '#ef4444' : pct >= 75 ? '#ff7142' : '#6ee7a8';
+                const barColor = !isUp ? '#ef4444' : pct >= 75 ? 'var(--inst-led)' : 'var(--inst-ok)';
                 return (
                   <div key={n.id || n.name} className="space-y-1 min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span
                         className={`w-1.5 h-1.5 shrink-0 ${isUp ? 'led-live' : ''}`}
-                        style={{ background: isUp ? '#6ee7a8' : '#ef4444' }}
+                        style={{
+                          background: isUp ? 'var(--inst-ok)' : '#ef4444',
+                          animationDelay: isUp ? `${idx * 0.45}s` : undefined,
+                        }}
                       />
                       <span className="truncate">{n.name}</span>
                     </div>
-                    <div className="h-1" style={{ background: 'rgba(255,255,255,0.12)' }}>
-                      <div className="h-full" style={{ width: `${pct}%`, background: barColor }} />
+                    <div className="h-1 overflow-hidden" style={{ background: 'rgba(255,255,255,0.12)' }}>
+                      <div
+                        className="h-full w-full inst-bar-fill"
+                        style={{
+                          transform: `scaleX(${pct / 100})`,
+                          background: barColor,
+                        }}
+                      />
                     </div>
                     <div style={{ color: 'var(--inst-muted)' }}>
                       {isUp ? `C ${n.cpuPct}% · M ${n.memPct}%` : '离线'}
@@ -99,10 +108,10 @@ export function InstrumentBand({ nodes, fan, array, docker, netMode, updatedAt }
               <line x1="252" y1="13" x2="252" y2="23" />
             </g>
             {fan && (
-              <>
-                <line x1={needleX} y1="2" x2={needleX} y2="24" stroke="#ff6b35" strokeWidth="2" />
-                <polygon points={`${needleX - 4},1 ${needleX + 4},1 ${needleX},6`} fill="#ff6b35" />
-              </>
+              <g className="inst-needle" style={{ transform: `translateX(${needleX}px)` }}>
+                <line x1="0" y1="2" x2="0" y2="24" stroke="#ff6b35" strokeWidth="2" />
+                <polygon points="-4,1 4,1 0,6" fill="#ff6b35" />
+              </g>
             )}
             <text x="8" y="37" fill="#a6b195" fontFamily="ui-monospace, monospace" fontSize="12">
               0°
@@ -134,18 +143,19 @@ export function InstrumentBand({ nodes, fan, array, docker, netMode, updatedAt }
             <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
               {array.disks.slice(0, 4).map((d, idx) => {
                 const warn = d.usedPct >= 75;
+                const scale = Math.max(0.02, Math.min(1, d.usedPct / 100));
                 return (
                   <div key={d.id} className="space-y-0.5">
                     <div className="flex justify-between">
                       <span style={{ color: 'var(--inst-muted)' }}>D{idx + 1}</span>
                       <span style={{ color: warn ? 'var(--inst-led)' : 'var(--inst-ink)' }}>{Math.round(d.usedPct)}%</span>
                     </div>
-                    <div className="h-1" style={{ background: 'rgba(255,255,255,0.12)' }}>
+                    <div className="h-1 overflow-hidden" style={{ background: 'rgba(255,255,255,0.12)' }}>
                       <div
-                        className="h-full"
+                        className="h-full w-full inst-bar-fill"
                         style={{
-                          width: `${Math.min(100, d.usedPct)}%`,
-                          background: warn ? '#ff7142' : '#c7e08b',
+                          transform: `scaleX(${scale})`,
+                          background: warn ? 'var(--inst-led)' : 'var(--inst-bar)',
                         }}
                       />
                     </div>

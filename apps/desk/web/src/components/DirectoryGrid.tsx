@@ -10,6 +10,7 @@ interface DirectoryGridProps {
   metricsPref: 'auto' | 'force-open' | 'force-closed';
   autoCollapsed: boolean;
   wouldOverflowWithMetrics: boolean;
+  highlightedItemId: string | null;
   onToggleMetrics: () => void;
 }
 
@@ -37,6 +38,7 @@ export function DirectoryGrid({
   metricsPref,
   autoCollapsed,
   wouldOverflowWithMetrics,
+  highlightedItemId,
   onToggleMetrics,
 }: DirectoryGridProps) {
   const needle = query.trim().toLowerCase();
@@ -129,6 +131,7 @@ export function DirectoryGrid({
                       item={item}
                       netMode={netMode}
                       telemetry={serviceMetrics[item.id]}
+                      isPrimaryMatch={highlightedItemId === item.id}
                     />
                   ))}
                 </div>
@@ -184,10 +187,12 @@ function DirectoryRow({
   item,
   netMode,
   telemetry,
+  isPrimaryMatch,
 }: {
   item: ServiceItem;
   netMode: 'lan' | 'wan';
   telemetry?: ServiceTelemetry;
+  isPrimaryMatch: boolean;
 }) {
   const isLocked = netMode === 'wan' && !item.wanAvailable;
   const targetUrl = netMode === 'lan' ? item.lanUrl || item.wanUrl : item.wanUrl || item.lanUrl;
@@ -207,6 +212,11 @@ function DirectoryRow({
           <span className="f-serif text-sm font-bold truncate">{item.name}</span>
         </div>
         <div className="min-w-0 flex items-center gap-1.5">
+          {isPrimaryMatch && !isLocked && (
+            <span className="f-mono text-xs font-bold shrink-0" style={{ color: 'var(--signal)' }}>
+              ↵
+            </span>
+          )}
           <span className="f-mono text-xs truncate" style={{ color: 'var(--ink-muted)' }}>
             {hostTag}
           </span>
@@ -221,27 +231,35 @@ function DirectoryRow({
       </div>
 
       {isLocked ? (
-        <div className="svc-inline f-mono">
-          <span className="svc-k truncate">外网态隐匿内网独立读数</span>
+        <div className="svc-inline-wrap">
+          <div className="svc-inline-inner">
+            <div className="svc-inline f-mono">
+              <span className="svc-k truncate">外网态隐匿内网独立读数</span>
+            </div>
+          </div>
         </div>
       ) : telemetry && telemetry.items.length > 0 ? (
-        <div className="svc-inline f-mono">
-          {telemetry.items.map((m, idx) => (
-            <span key={`${m.label}-${idx}`} className="inline-flex items-baseline gap-1.5">
-              {idx > 0 && <span className="svc-sep">·</span>}
-              <span className="svc-kv">
-                <span className="svc-k">{m.label}</span>
-                <span
-                  className="svc-v"
-                  style={{
-                    color: m.accent === 'signal' ? 'var(--signal)' : m.accent === 'ok' ? 'var(--ok)' : 'var(--ink)',
-                  }}
-                >
-                  {m.value}
+        <div className="svc-inline-wrap">
+          <div className="svc-inline-inner">
+            <div className="svc-inline f-mono">
+              {telemetry.items.map((m, idx) => (
+                <span key={`${m.label}-${idx}`} className="inline-flex items-baseline gap-1.5">
+                  {idx > 0 && <span className="svc-sep">·</span>}
+                  <span className="svc-kv">
+                    <span className="svc-k">{m.label}</span>
+                    <span
+                      className="svc-v"
+                      style={{
+                        color: m.accent === 'signal' ? 'var(--signal)' : m.accent === 'ok' ? 'var(--ok)' : 'var(--ink)',
+                      }}
+                    >
+                      {m.value}
+                    </span>
+                  </span>
                 </span>
-              </span>
-            </span>
-          ))}
+              ))}
+            </div>
+          </div>
         </div>
       ) : null}
     </>
@@ -258,6 +276,7 @@ function DirectoryRow({
   return (
     <a
       className="dir-row"
+      data-match={isPrimaryMatch ? 'true' : undefined}
       href={targetUrl}
       target="_blank"
       rel="noopener noreferrer"

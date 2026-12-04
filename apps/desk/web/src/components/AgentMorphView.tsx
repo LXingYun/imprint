@@ -35,6 +35,7 @@ interface AgentMorphViewProps {
   initialPrompt: string;
   onConsumeInitialPrompt: () => void;
   onBackToDesk: () => void;
+  onToast: (msg: string) => void;
 }
 
 function renderSafeMarkdown(raw: string): string {
@@ -55,6 +56,7 @@ export function AgentMorphView({
   initialPrompt,
   onConsumeInitialPrompt,
   onBackToDesk,
+  onToast,
 }: AgentMorphViewProps) {
   const [sessions, setSessions] = useState<HermesSessionSummary[]>([]);
   const [sessionFilter, setSessionFilter] = useState('');
@@ -66,6 +68,8 @@ export function AgentMorphView({
   const [isGenerating, setIsGenerating] = useState(false);
   const [pendingRequest, setPendingRequest] = useState<ServerApprovalRequest | null>(null);
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
+  const [confirmDeleteSid, setConfirmDeleteSid] = useState<string | null>(null);
+  const [deletingSid, setDeletingSid] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const rpcIdRef = useRef(1);
@@ -73,10 +77,49 @@ export function AgentMorphView({
   const activeSidRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastEscTimeRef = useRef<number>(0);
 
   useEffect(() => {
     activeSidRef.current = activeSessionId;
   }, [activeSessionId]);
+
+  useEffect(() => {
+    if (!initialPrompt) {
+      composerRef.current?.focus();
+    }
+  }, [initialPrompt]);
+
+  // IME-safe, draft-aware Escape handling inside Agent view
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (sidebarOpenMobile) {
+        e.preventDefault();
+        setSidebarOpenMobile(false);
+        return;
+      }
+      if (confirmDeleteSid) {
+        e.preventDefault();
+        setConfirmDeleteSid(null);
+        return;
+      }
+      if (input.trim().length > 0 || isGenerating) {
+        const now = Date.now();
+        if (now - lastEscTimeRef.current < 2000) {
+          lastEscTimeRef.current = 0;
+          onBackToDesk();
+        } else {
+          lastEscTimeRef.current = now;
+          onToast(isGenerating ? '正在生成回复，再按一次 Esc 返回导航' : '有未发送草稿，再按一次 Esc 返回导航');
+        }
+        return;
+      }
+      onBackToDesk();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sidebarOpenMobile, confirmDeleteSid, input, isGenerating, onBackToDesk, onToast]);
 
   const scrollToBottom = useCallback(() => {
     requestAnimationFrame(() => {
@@ -331,6 +374,7 @@ export function AgentMorphView({
     setActiveSessionId(s.id);
     setActiveTitle(s.title || s.preview?.slice(0, 28) || '历史对话');
     setSidebarOpenMobile(false);
+    setConfirmDeleteSid(null);
     setPendingRequest(null);
     setIsGenerating(false);
     try {
@@ -366,16 +410,23 @@ export function AgentMorphView({
     setPendingRequest(null);
     setIsGenerating(false);
     setSidebarOpenMobile(false);
+    setConfirmDeleteSid(null);
     composerRef.current?.focus();
   };
 
   const handleDeleteSession = async (sid: string) => {
+    if (deletingSid) return;
+    setDeletingSid(sid);
     try {
       await api.deleteAgentSession(sid);
       setSessions((prev) => prev.filter((s) => s.id !== sid));
+      setConfirmDeleteSid(null);
       if (activeSessionId === sid) handleNewChat();
-    } catch {
-      // ignore
+      onToast('已删除历史会话');
+    } catch (err) {
+      onToast(`删除会话失败：${err instanceof Error ? err.message : '请稍后重试'}`);
+    } finally {
+      setDeletingSid(null);
     }
   };
 
@@ -443,6 +494,7 @@ export function AgentMorphView({
   };
 
   const handleComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void submitPromptText(input);
@@ -458,24 +510,45 @@ export function AgentMorphView({
 
   return (
     <div className="agent-shell">
-      {/* Left Sliding History Sidebar */}
+      {/* Click-outside scrim for tablet & mobile drawer (< 1024px) */}
+      {sidebarOpenMobile && (
+        <div
+          className="agent-drawer-backdrop lg:hidden"
+          onClick={() => setSidebarOpenMobile(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Left Sliding History Sidebar (flex column on >= 1024px, off-canvas drawer below) */}
       <aside
         aria-label="历史对话侧边栏"
-        className={`agent-sidebar ${sidebarOpenMobile ? 'block' : 'hidden md:flex'}`}
+        className="agent-sidebar"
+        data-open={String(sidebarOpenMobile)}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 shrink-0">
           <button type="button" onClick={onBackToDesk} className="pub-btn-ghost f-mono" style={{ minHeight: '30px' }}>
             ← 返回导航
           </button>
-          <button
-            type="button"
-            onClick={handleNewChat}
-            className="pub-btn-primary f-mono"
-            style={{ minHeight: '30px', padding: '4px 10px' }}
-          >
-            <PlusIcon />
-            <span>新对话</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleNewChat}
+              className="pub-btn-primary f-mono"
+              style={{ minHeight: '30px', padding: '4px 10px' }}
+            >
+              <PlusIcon />
+              <span>新对话</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarOpenMobile(false)}
+              className="lg:hidden pub-btn-ghost f-mono"
+              style={{ minHeight: '30px', padding: '4px 8px' }}
+              aria-label="关闭历史侧边栏"
+            >
+              关闭
+            </button>
+          </div>
         </div>
 
         <input
@@ -486,11 +559,11 @@ export function AgentMorphView({
             void loadSessions(e.target.value);
           }}
           placeholder="检索历史会话..."
-          className="pub-input f-mono text-xs"
+          className="pub-input f-mono text-xs shrink-0"
           style={{ padding: '6px 9px' }}
         />
 
-        <div className="flex-1 overflow-y-auto space-y-1 pr-1">
+        <div className="flex-1 overflow-y-auto space-y-1 pr-1 min-h-0">
           {sessions.length === 0 ? (
             <p className="text-xs f-mono py-4 text-center m-0" style={{ color: 'var(--ink-muted)' }}>
               暂无历史会话
@@ -498,41 +571,83 @@ export function AgentMorphView({
           ) : (
             sessions.map((s) => {
               const active = s.id === activeSessionId;
+              const confirming = confirmDeleteSid === s.id;
               return (
                 <div
                   key={s.id}
-                  className="group flex items-start justify-between gap-1.5 px-2.5 py-2 border-b cursor-pointer transition"
+                  className="group border-b transition"
                   style={{
                     borderColor: 'var(--rule)',
                     background: active ? 'var(--signal-tint)' : 'transparent',
                   }}
-                  onClick={() => void handleSelectSession(s)}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className="text-xs font-bold truncate"
-                      style={{ color: active ? 'var(--signal)' : 'var(--ink)' }}
-                    >
-                      {s.title || s.preview?.slice(0, 32) || '未命名会话'}
-                    </div>
-                    <div className="f-mono text-xs flex items-center gap-2 mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                      <span>{s.source || 'web'}</span>
-                      <span>·</span>
-                      <span>{formatSessionTime(s.last_active || s.started_at)}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="删除会话"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleDeleteSession(s.id);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 bg-transparent border-0 p-1 cursor-pointer"
-                    style={{ color: 'var(--ink-muted)' }}
+                  <div
+                    className="flex items-start justify-between gap-1.5 px-2.5 py-2 cursor-pointer"
+                    onClick={() => void handleSelectSession(s)}
                   >
-                    <TrashIcon />
-                  </button>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="text-xs font-bold truncate"
+                        style={{ color: active ? 'var(--signal)' : 'var(--ink)' }}
+                      >
+                        {s.title || s.preview?.slice(0, 32) || '未命名会话'}
+                      </div>
+                      <div className="f-mono text-xs flex items-center gap-2 mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                        <span>{s.source || 'web'}</span>
+                        <span>·</span>
+                        <span>{formatSessionTime(s.last_active || s.started_at)}</span>
+                      </div>
+                    </div>
+                    {!confirming && (
+                      <button
+                        type="button"
+                        aria-label="删除会话"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteSid(s.id);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 bg-transparent border-0 p-1.5 cursor-pointer shrink-0"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        <TrashIcon />
+                      </button>
+                    )}
+                  </div>
+
+                  {confirming && (
+                    <div
+                      className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-0.5 text-xs f-mono"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span style={{ color: 'var(--signal)' }}>删除该会话？</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSid(null)}
+                          disabled={deletingSid === s.id}
+                          className="pub-btn-ghost f-mono"
+                          style={{ minHeight: '24px', padding: '1px 7px', fontSize: '11px' }}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingSid === s.id}
+                          onClick={() => void handleDeleteSession(s.id)}
+                          className="pub-btn-ghost f-mono"
+                          style={{
+                            minHeight: '24px',
+                            padding: '1px 7px',
+                            fontSize: '11px',
+                            borderColor: 'var(--signal)',
+                            color: 'var(--signal)',
+                          }}
+                        >
+                          {deletingSid === s.id ? '删除中' : '确认'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -548,7 +663,8 @@ export function AgentMorphView({
             <button
               type="button"
               onClick={() => setSidebarOpenMobile((v) => !v)}
-              className="md:hidden pub-btn-ghost f-mono"
+              aria-expanded={sidebarOpenMobile}
+              className="lg:hidden pub-btn-ghost f-mono"
               style={{ minHeight: '28px' }}
             >
               历史
@@ -556,7 +672,7 @@ export function AgentMorphView({
             <button
               type="button"
               onClick={onBackToDesk}
-              className="md:hidden pub-btn-ghost f-mono"
+              className="lg:hidden pub-btn-ghost f-mono"
               style={{ minHeight: '28px' }}
             >
               ← 导航
@@ -611,7 +727,16 @@ export function AgentMorphView({
                     <span className="font-bold" style={{ color: m.role === 'assistant' ? 'var(--signal)' : 'var(--ink)' }}>
                       {m.role === 'user' ? '你' : m.role === 'assistant' ? agentName : '系统'}
                     </span>
-                    {m.streaming && <span className="led-live">生成中...</span>}
+                    {m.streaming && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full inline-block led-live"
+                          style={{ background: 'var(--signal-led)' }}
+                          aria-hidden="true"
+                        />
+                        <span>生成中...</span>
+                      </span>
+                    )}
                   </div>
 
                   {m.reasoning && (
@@ -694,11 +819,11 @@ export function AgentMorphView({
           )}
         </div>
 
-        {/* Bottom Expanded Composer (Morphed from Search Bar) */}
+        {/* Bottom Expanded Composer (Morphed from Search Bar via View Transition) */}
         <div className="shrink-0 pt-3 hair-t">
           <div className="max-w-3xl mx-auto">
             <div
-              className="flex items-end gap-3 p-3 border"
+              className="desk-composer-anchor flex items-end gap-3 p-3 border"
               style={{ borderColor: 'var(--rule-strong)', background: 'var(--paper-alt)' }}
             >
               <textarea

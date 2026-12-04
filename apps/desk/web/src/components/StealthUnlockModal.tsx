@@ -28,7 +28,15 @@ export function StealthUnlockModal({ onClose, onUnlocked }: StealthUnlockModalPr
   }
 
   return (
-    <div className="pub-modal-backdrop" role="dialog" aria-modal="true" aria-label="公网工作台口令解锁">
+    <div
+      className="pub-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="公网工作台口令解锁"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !submitting) onClose();
+      }}
+    >
       <div className="pub-modal-card space-y-4">
         <div className="flex items-center justify-between strong-b">
           <div className="flex items-center gap-2">
