@@ -41,12 +41,13 @@ import {
 } from '../../Icons';
 import { QqbotGuardModal } from './QqbotGuardModal';
 import { QQBOT_CONFIRM_WORD, isQqbotEntity, isQqbotEnvKey } from './qqbot-guard';
+import { ProvidersSection } from './ProvidersSection';
 import type { WorkbenchWorkspaceProps } from './types';
 
 type SettingsSubTab = 'models' | 'config' | 'channels' | 'env';
 
 const SUBTABS: ReadonlyArray<{ id: SettingsSubTab; label: string }> = [
-  { id: 'models', label: '模型与端点' },
+  { id: 'models', label: '模型与厂商' },
   { id: 'config', label: '核心与 15 类配置' },
   { id: 'channels', label: '通道 · 配对 · Webhook' },
   { id: 'env', label: '.env 密钥' },
@@ -387,9 +388,11 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast, qqbotGua
   const [newRefModel, setNewRefModel] = useState('');
   const [savingMoa, setSavingMoa] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       const [mRes, epRes, auxRes] = await Promise.all([
         api.getAgentModel(),
@@ -404,9 +407,11 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast, qqbotGua
       setAuxMoa(auxRes);
       setMoaDraft(auxRes.moa);
     } catch (err) {
-      setLoadError(errorMessage(err, '加载模型与端点配置失败'));
+      if (!silent) {
+        setLoadError(errorMessage(err, '加载模型与厂商配置失败'));
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -923,13 +928,16 @@ const ModelsEndpointsPanel: FC<ModelsEndpointsPanelProps> = ({ onToast, qqbotGua
         </div>
       </section>
 
-      {/* Section 2: Custom OpenAI-Compatible Endpoints */}
+      {/* Section 2: Built-in 44 Official Model Providers & OAuth Subscription Login */}
+      <ProvidersSection onToast={onToast} onProvidersChanged={() => void loadAll(true)} />
+
+      {/* Section 3: Custom OpenAI/Anthropic/Codex Compatible Endpoints */}
       <section className="pub-panel space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <h3 className="f-serif font-bold text-base m-0">自定义 OpenAI 兼容端点</h3>
+            <h3 className="f-serif font-bold text-base m-0">自定义模型端点（第三方中转 / 私有网关）</h3>
             <p className="text-xs m-0 mt-1" style={{ color: 'var(--ink-muted)' }}>
-              支持增删、一键激活与连通性校验；API Key 严格只写不回显。
+              接入任意 OpenAI / Codex / Anthropic 兼容中转或自建服务，支持增删、一键激活与连通性校验；API Key 严格只写不回显。
             </p>
           </div>
           <button

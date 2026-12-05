@@ -825,3 +825,188 @@ export function sanitizeWebhooksSnapshot(raw: unknown): SanitizedWebhooksSnapsho
     subscriptions,
   };
 }
+
+// ===== Built-in Provider Credential Validation & OAuth Providers =====
+
+const HOST_HOME_PREFIX_RE = /^\/(?:home|Users)\/[^/]+(?=\/|$)/;
+
+function maskHostHomePath(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  return raw.replace(HOST_HOME_PREFIX_RE, '~');
+}
+
+export interface SanitizedProviderValidateResult {
+  ok: boolean;
+  reachable: boolean;
+  message: string;
+  models: string[];
+  resolved_base_url: string;
+}
+
+export function sanitizeProviderValidateResult(raw: unknown): SanitizedProviderValidateResult {
+  const obj = isPlainObject(raw) ? raw : {};
+  const rawMessage = typeof obj.message === 'string' ? obj.message : '';
+  const safeMessage = rawMessage.replace(HERMES_REDACTED_SENTINEL_RE, REDACTED_PLACEHOLDER);
+  const models = Array.isArray(obj.models)
+    ? obj.models.filter((m): m is string => typeof m === 'string' && m.trim().length > 0).slice(0, 200)
+    : [];
+  return {
+    ok: Boolean(obj.ok),
+    reachable: Boolean(obj.reachable),
+    message: safeMessage,
+    models,
+    resolved_base_url: typeof obj.resolved_base_url === 'string' ? obj.resolved_base_url : '',
+  };
+}
+
+export interface SanitizedOAuthProviderStatus {
+  logged_in: boolean;
+  source: string | null;
+  source_label: string | null;
+  expires_at: string | null;
+  has_refresh_token: boolean;
+  free_tier: boolean;
+  account_tier: string | null;
+  error?: string;
+}
+
+export interface SanitizedOAuthProvider {
+  id: string;
+  name: string;
+  flow: 'device_code' | 'pkce' | 'external' | string;
+  cli_command: string;
+  docs_url: string | null;
+  disconnect_hint: string | null;
+  disconnectable: boolean;
+  status: SanitizedOAuthProviderStatus;
+}
+
+export interface SanitizedOAuthProvidersSnapshot {
+  providers: SanitizedOAuthProvider[];
+}
+
+export function sanitizeOAuthProvidersSnapshot(raw: unknown): SanitizedOAuthProvidersSnapshot {
+  const obj = isPlainObject(raw) ? raw : {};
+  const list = Array.isArray(obj.providers) ? obj.providers : [];
+  const providers: SanitizedOAuthProvider[] = [];
+
+  for (const item of list) {
+    if (!isPlainObject(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id) continue;
+    const st = isPlainObject(item.status) ? item.status : {};
+    const status: SanitizedOAuthProviderStatus = {
+      logged_in: Boolean(st.logged_in),
+      source: typeof st.source === 'string' && st.source ? st.source : null,
+      source_label: maskHostHomePath(st.source_label),
+      expires_at: typeof st.expires_at === 'string' && st.expires_at ? st.expires_at : null,
+      has_refresh_token: Boolean(st.has_refresh_token),
+      free_tier: Boolean(st.free_tier),
+      account_tier: typeof st.account_tier === 'string' && st.account_tier ? st.account_tier : null,
+    };
+    if (typeof st.error === 'string' && st.error) {
+      status.error = st.error.replace(HERMES_REDACTED_SENTINEL_RE, REDACTED_PLACEHOLDER);
+    }
+    providers.push({
+      id,
+      name: typeof item.name === 'string' && item.name ? item.name : id,
+      flow: typeof item.flow === 'string' && item.flow ? item.flow : 'external',
+      cli_command: typeof item.cli_command === 'string' ? item.cli_command : '',
+      docs_url: typeof item.docs_url === 'string' && /^https?:\/\//i.test(item.docs_url) ? item.docs_url : null,
+      disconnect_hint: typeof item.disconnect_hint === 'string' && item.disconnect_hint ? item.disconnect_hint : null,
+      disconnectable: Boolean(item.disconnectable),
+      status,
+    });
+  }
+
+  return { providers };
+}
+
+export type SanitizedOAuthStartResult =
+  | {
+      session_id: string;
+      flow: 'pkce';
+      auth_url: string;
+      expires_in: number;
+    }
+  | {
+      session_id: string;
+      flow: 'device_code';
+      user_code: string;
+      verification_url: string;
+      expires_in: number;
+      poll_interval: number;
+    };
+
+export function sanitizeOAuthStartResult(raw: unknown): SanitizedOAuthStartResult {
+  const obj = isPlainObject(raw) ? raw : {};
+  const session_id = typeof obj.session_id === 'string' ? obj.session_id : '';
+  const expires_in = typeof obj.expires_in === 'number' && Number.isFinite(obj.expires_in) ? obj.expires_in : 600;
+  if (obj.flow === 'pkce') {
+    return {
+      session_id,
+      flow: 'pkce',
+      auth_url: typeof obj.auth_url === 'string' ? obj.auth_url : '',
+      expires_in,
+    };
+  }
+  const verificationUrl =
+    (typeof obj.verification_url === 'string' && obj.verification_url) ||
+    (typeof obj.verification_uri_complete === 'string' && obj.verification_uri_complete) ||
+    (typeof obj.verification_uri === 'string' && obj.verification_uri) ||
+    '';
+  const pollInterval =
+    typeof obj.poll_interval === 'number' && Number.isFinite(obj.poll_interval)
+      ? Math.max(2, Math.min(30, obj.poll_interval))
+      : typeof obj.interval === 'number' && Number.isFinite(obj.interval)
+        ? Math.max(2, Math.min(30, obj.interval))
+        : 3;
+  return {
+    session_id,
+    flow: 'device_code',
+    user_code: typeof obj.user_code === 'string' ? obj.user_code : '',
+    verification_url: verificationUrl,
+    expires_in,
+    poll_interval: pollInterval,
+  };
+}
+
+export interface SanitizedOAuthPollResult {
+  session_id: string;
+  status: string;
+  error_message: string | null;
+  reason: string | null;
+  model: string | null;
+  expires_at: number | null;
+}
+
+export function sanitizeOAuthPollResult(raw: unknown): SanitizedOAuthPollResult {
+  const obj = isPlainObject(raw) ? raw : {};
+  const errMsg = typeof obj.error_message === 'string' && obj.error_message
+    ? obj.error_message.replace(HERMES_REDACTED_SENTINEL_RE, REDACTED_PLACEHOLDER)
+    : null;
+  return {
+    session_id: typeof obj.session_id === 'string' ? obj.session_id : '',
+    status: typeof obj.status === 'string' ? obj.status : 'error',
+    error_message: errMsg,
+    reason: typeof obj.reason === 'string' && obj.reason ? obj.reason : null,
+    model: typeof obj.model === 'string' && obj.model ? obj.model : null,
+    expires_at: typeof obj.expires_at === 'number' && Number.isFinite(obj.expires_at) ? obj.expires_at : null,
+  };
+}
+
+export interface SanitizedOAuthSubmitResult {
+  ok: boolean;
+  status: string;
+  message: string;
+}
+
+export function sanitizeOAuthSubmitResult(raw: unknown): SanitizedOAuthSubmitResult {
+  const obj = isPlainObject(raw) ? raw : {};
+  const msg = typeof obj.message === 'string' ? obj.message.replace(HERMES_REDACTED_SENTINEL_RE, REDACTED_PLACEHOLDER) : '';
+  return {
+    ok: Boolean(obj.ok),
+    status: typeof obj.status === 'string' ? obj.status : obj.ok ? 'approved' : 'error',
+    message: msg,
+  };
+}

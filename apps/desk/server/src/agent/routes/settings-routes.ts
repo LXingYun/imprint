@@ -24,7 +24,12 @@ import {
   sanitizeEndpointValidationResult,
   sanitizeMessagingPlatformsSnapshot,
   sanitizeMoaConfig,
+  sanitizeOAuthPollResult,
+  sanitizeOAuthProvidersSnapshot,
+  sanitizeOAuthStartResult,
+  sanitizeOAuthSubmitResult,
   sanitizePairingSnapshot,
+  sanitizeProviderValidateResult,
   sanitizeWebhookSubscription,
   sanitizeWebhooksSnapshot,
 } from '../sanitizers/settings-sanitizers.js';
@@ -178,6 +183,22 @@ const envDeleteSchema = z.object({
   confirmName: z.string().optional(),
 });
 
+const providerValidateSchema = z.object({
+  key: z.string().refine((val) => isValidEnvKey(val), {
+    message: 'Invalid environment variable name',
+  }),
+  value: z.string().trim().min(1).max(16_384),
+  api_key: z.string().max(4096).optional(),
+});
+
+const oauthSubmitSchema = z.object({
+  session_id: z.string().trim().min(1).max(120).refine((v) => SAFE_ID_RE.test(v), {
+    message: 'Invalid OAuth session_id',
+  }),
+  code: z.string().trim().min(1).max(4096),
+  profile: z.string().optional(),
+});
+
 function resolveProfileQuery(
   rawProfile: string | undefined,
   requireDefault = false
@@ -309,6 +330,140 @@ export function registerSettingsRoutes(app: WorkbenchApp, deps: WorkbenchRouteDe
       { method: 'DELETE' }
     );
     return forwardHermesJson(c, res, (resp) => sanitizeCustomEndpointMutationResult(resp));
+  });
+
+  // ===== Built-in Provider Credential Validation =====
+  app.post('/api/agent/providers/validate', async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = providerValidateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    }
+    const { key, value, api_key } = parsed.data;
+    if (isRedactedSentinelValue(value) || (api_key && isRedactedSentinelValue(api_key))) {
+      return c.json({ error: 'REDACTED_VALUE_NOT_ALLOWED' }, 400);
+    }
+    const payload: Record<string, unknown> = { key, value };
+    if (api_key && api_key.trim()) payload.api_key = api_key.trim();
+
+    const res = await deps.hermesProxy(deps.config, '/api/providers/validate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      contentType: 'application/json',
+      timeoutMs: 15_000,
+    });
+    return forwardHermesJson(c, res, (resp) => sanitizeProviderValidateResult(resp));
+  });
+
+  // ===== OAuth Subscription Providers =====
+  app.get('/api/agent/providers/oauth', async (c) => {
+    const pq = resolveProfileQuery(c.req.query('profile'));
+    if (!pq.ok) return c.json({ error: 'INVALID_PROFILE' }, 400);
+    const res = await deps.hermesProxy(deps.config, `/api/providers/oauth${pq.query}`, {
+      method: 'GET',
+      timeoutMs: 15_000,
+    });
+    return forwardHermesJson(c, res, (resp) => sanitizeOAuthProvidersSnapshot(resp));
+  });
+
+  app.post('/api/agent/providers/oauth/:id/start', async (c) => {
+    const id = c.req.param('id');
+    if (!PLATFORM_ID_RE.test(id)) {
+      return c.json({ error: 'INVALID_PROVIDER_ID' }, 400);
+    }
+    const pq = resolveProfileQuery(c.req.query('profile'));
+    if (!pq.ok) return c.json({ error: 'INVALID_PROFILE' }, 400);
+    const res = await deps.hermesProxy(
+      deps.config,
+      `/api/providers/oauth/${encodeURIComponent(id)}/start${pq.query}`,
+      {
+        method: 'POST',
+        body: '{}',
+        contentType: 'application/json',
+        timeoutMs: 15_000,
+      }
+    );
+    return forwardHermesJson(c, res, (resp) => sanitizeOAuthStartResult(resp));
+  });
+
+  app.get('/api/agent/providers/oauth/:id/poll/:sessionId', async (c) => {
+    const id = c.req.param('id');
+    const sessionId = c.req.param('sessionId');
+    if (!PLATFORM_ID_RE.test(id)) {
+      return c.json({ error: 'INVALID_PROVIDER_ID' }, 400);
+    }
+    if (!isValidSafeId(sessionId)) {
+      return c.json({ error: 'INVALID_SESSION_ID' }, 400);
+    }
+    const pq = resolveProfileQuery(c.req.query('profile'));
+    if (!pq.ok) return c.json({ error: 'INVALID_PROFILE' }, 400);
+    const joinChar = pq.query ? '&' : '?';
+    const res = await deps.hermesProxy(
+      deps.config,
+      `/api/providers/oauth/${encodeURIComponent(id)}/poll/${encodeURIComponent(sessionId)}${pq.query}${joinChar}wait=0`,
+      { method: 'GET', timeoutMs: 10_000 }
+    );
+    return forwardHermesJson(c, res, (resp) => sanitizeOAuthPollResult(resp));
+  });
+
+  app.post('/api/agent/providers/oauth/:id/submit', async (c) => {
+    const id = c.req.param('id');
+    if (!PLATFORM_ID_RE.test(id)) {
+      return c.json({ error: 'INVALID_PROVIDER_ID' }, 400);
+    }
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = oauthSubmitSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'INVALID_INPUT', issues: parsed.error.issues }, 400);
+    }
+    const pq = resolveProfileQuery(c.req.query('profile') ?? parsed.data.profile);
+    if (!pq.ok) return c.json({ error: 'INVALID_PROFILE' }, 400);
+
+    const res = await deps.hermesProxy(
+      deps.config,
+      `/api/providers/oauth/${encodeURIComponent(id)}/submit${pq.query}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          session_id: parsed.data.session_id,
+          code: parsed.data.code,
+        }),
+        contentType: 'application/json',
+        timeoutMs: 15_000,
+      }
+    );
+    return forwardHermesJson(c, res, (resp) => sanitizeOAuthSubmitResult(resp));
+  });
+
+  // Register /sessions/:sessionId BEFORE /:id so Hono matches session cancellation unambiguously
+  app.delete('/api/agent/providers/oauth/sessions/:sessionId', async (c) => {
+    const sessionId = c.req.param('sessionId');
+    if (!isValidSafeId(sessionId)) {
+      return c.json({ error: 'INVALID_SESSION_ID' }, 400);
+    }
+    const pq = resolveProfileQuery(c.req.query('profile'));
+    if (!pq.ok) return c.json({ error: 'INVALID_PROFILE' }, 400);
+    const res = await deps.hermesProxy(
+      deps.config,
+      `/api/providers/oauth/sessions/${encodeURIComponent(sessionId)}${pq.query}`,
+      { method: 'DELETE' }
+    );
+    return forwardHermesJson(c, res);
+  });
+
+  app.delete('/api/agent/providers/oauth/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!PLATFORM_ID_RE.test(id)) {
+      return c.json({ error: 'INVALID_PROVIDER_ID' }, 400);
+    }
+    const pq = resolveProfileQuery(c.req.query('profile'));
+    if (!pq.ok) return c.json({ error: 'INVALID_PROFILE' }, 400);
+    const res = await deps.hermesProxy(
+      deps.config,
+      `/api/providers/oauth/${encodeURIComponent(id)}${pq.query}`,
+      { method: 'DELETE' }
+    );
+    return forwardHermesJson(c, res);
   });
 
   // ===== Auxiliary Models & MoA =====

@@ -258,6 +258,71 @@ export interface EnvVarsSnapshot {
   setCount: number;
 }
 
+export interface ProviderValidateResult {
+  ok: boolean;
+  reachable: boolean;
+  message: string;
+  models: string[];
+  resolved_base_url: string;
+}
+
+export interface OAuthProviderStatus {
+  logged_in: boolean;
+  source: string | null;
+  source_label: string | null;
+  expires_at: string | null;
+  has_refresh_token: boolean;
+  free_tier: boolean;
+  account_tier: string | null;
+  error?: string;
+}
+
+export interface OAuthProviderItem {
+  id: string;
+  name: string;
+  flow: 'device_code' | 'pkce' | 'external' | string;
+  cli_command: string;
+  docs_url: string | null;
+  disconnect_hint: string | null;
+  disconnectable: boolean;
+  status: OAuthProviderStatus;
+}
+
+export interface OAuthProvidersSnapshot {
+  providers: OAuthProviderItem[];
+}
+
+export type OAuthStartResult =
+  | {
+      session_id: string;
+      flow: 'pkce';
+      auth_url: string;
+      expires_in: number;
+    }
+  | {
+      session_id: string;
+      flow: 'device_code';
+      user_code: string;
+      verification_url: string;
+      expires_in: number;
+      poll_interval: number;
+    };
+
+export interface OAuthPollResult {
+  session_id: string;
+  status: 'pending' | 'approved' | 'denied' | 'expired' | 'error' | 'cancelled' | string;
+  error_message: string | null;
+  reason: string | null;
+  model: string | null;
+  expires_at: number | null;
+}
+
+export interface OAuthSubmitResult {
+  ok: boolean;
+  status: string;
+  message: string;
+}
+
 export const settingsApi = {
   // Custom endpoints
   getCustomEndpoints: () =>
@@ -406,4 +471,38 @@ export const settingsApi = {
       method: 'DELETE',
       body: JSON.stringify(payload),
     }),
+
+  // Built-in Provider Credential Validation
+  validateProviderCredential: (payload: { key: string; value: string; api_key?: string }) =>
+    jsonFetch<ProviderValidateResult>('/api/agent/providers/validate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // OAuth Subscription Providers
+  getOAuthProviders: () =>
+    jsonFetch<OAuthProvidersSnapshot>('/api/agent/providers/oauth'),
+  startOAuthLogin: (providerId: string) =>
+    jsonFetch<OAuthStartResult>(`/api/agent/providers/oauth/${encodeURIComponent(providerId)}/start`, {
+      method: 'POST',
+    }),
+  pollOAuthSession: (providerId: string, sessionId: string) =>
+    jsonFetch<OAuthPollResult>(
+      `/api/agent/providers/oauth/${encodeURIComponent(providerId)}/poll/${encodeURIComponent(sessionId)}`
+    ),
+  submitOAuthCode: (providerId: string, sessionId: string, code: string) =>
+    jsonFetch<OAuthSubmitResult>(`/api/agent/providers/oauth/${encodeURIComponent(providerId)}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ session_id: sessionId, code }),
+    }),
+  cancelOAuthSession: (sessionId: string) =>
+    jsonFetch<{ ok: boolean; session_id?: string }>(
+      `/api/agent/providers/oauth/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' }
+    ),
+  disconnectOAuthProvider: (providerId: string) =>
+    jsonFetch<{ ok: boolean; provider?: string }>(
+      `/api/agent/providers/oauth/${encodeURIComponent(providerId)}`,
+      { method: 'DELETE' }
+    ),
 };

@@ -1183,3 +1183,157 @@ describe('Settings Slice 4: Messaging platforms, pairing, and gateway-safe webho
     db.close();
   });
 });
+
+describe('Settings Slice 4: Built-in provider validation & OAuth providers', () => {
+  it('blocks unauthenticated WAN access to provider validate and OAuth routes', async () => {
+    const { app, db, calls } = makeSettingsTestApp({ ip: '198.51.100.10' }, async () => ({
+      status: 200,
+      contentType: 'application/json',
+      body: '{}',
+    }));
+
+    const headers = { 'x-forwarded-for': '203.0.113.88' };
+    expect((await app.request('/api/agent/providers/oauth', { headers })).status).toBe(401);
+    expect(
+      (
+        await app.request('/api/agent/providers/validate', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: 'DEEPSEEK_API_KEY', value: 'sk-test-123' }),
+        })
+      ).status
+    ).toBe(401);
+    expect((await app.request('/api/agent/providers/oauth/nous/start', { method: 'POST', headers })).status).toBe(401);
+    expect(calls).toEqual([]);
+    db.close();
+  });
+
+  it('rejects redacted placeholders on /api/agent/providers/validate and forwards valid probes', async () => {
+    const { app, db, calls } = makeSettingsTestApp({ ip: '10.0.0.5' }, async () => ({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        reachable: true,
+        message: 'Verified with «redacted:abcd...wxyz»',
+        models: ['deepseek-chat', 'deepseek-reasoner'],
+      }),
+    }));
+
+    const badRes = await app.request('/api/agent/providers/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'DEEPSEEK_API_KEY', value: REDACTED_PLACEHOLDER }),
+    });
+    expect(badRes.status).toBe(400);
+    expect(calls).toEqual([]);
+
+    const okRes = await app.request('/api/agent/providers/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'DEEPSEEK_API_KEY', value: 'sk-live-example' }),
+    });
+    expect(okRes.status).toBe(200);
+    const body = (await okRes.json()) as { ok: boolean; reachable: boolean; message: string; models: string[] };
+    expect(body.ok).toBe(true);
+    expect(body.reachable).toBe(true);
+    expect(body.message).not.toContain('abcd');
+    expect(body.models).toEqual(['deepseek-chat', 'deepseek-reasoner']);
+    expect(calls[0]?.path).toBe('/api/providers/validate');
+    db.close();
+  });
+
+  it('sanitizes OAuth provider list (drops token_preview and masks host home paths) and proxies device-code lifecycle', async () => {
+    const { app, db, calls } = makeSettingsTestApp({ ip: '10.0.0.5' }, async (path, init) => {
+      if (path === '/api/providers/oauth' && init?.method === 'GET') {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            providers: [
+              {
+                id: 'openai-codex',
+                name: 'ChatGPT or Codex Subscription',
+                flow: 'device_code',
+                cli_command: 'hermes auth add openai-codex',
+                docs_url: 'https://platform.openai.com/docs',
+                disconnect_hint: null,
+                disconnectable: true,
+                status: {
+                  logged_in: true,
+                  source: 'openai_codex',
+                  source_label: '/home/alice/.hermes/auth.json',
+                  token_preview: 'sk-...9876',
+                  expires_at: '2026-12-31T00:00:00Z',
+                  has_refresh_token: true,
+                },
+              },
+            ],
+          }),
+        };
+      }
+      if (path === '/api/providers/oauth/openai-codex/start') {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            session_id: 'sess-oauth-1',
+            flow: 'device_code',
+            user_code: 'ABCD-1234',
+            verification_url: 'https://auth.example.com/device',
+            expires_in: 600,
+            poll_interval: 5,
+          }),
+        };
+      }
+      if (path === '/api/providers/oauth/openai-codex/poll/sess-oauth-1?wait=0') {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            session_id: 'sess-oauth-1',
+            status: 'approved',
+            model: 'gpt-5.4',
+            error_message: null,
+          }),
+        };
+      }
+      return {
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true }),
+      };
+    });
+
+    const listRes = await app.request('/api/agent/providers/oauth');
+    expect(listRes.status).toBe(200);
+    const listText = await listRes.text();
+    expect(listText).not.toContain('9876');
+    expect(listText).not.toContain('/home/alice');
+    const listJson = JSON.parse(listText) as { providers: Array<{ id: string; status: { source_label: string; logged_in: boolean } }> };
+    expect(listJson.providers[0]?.status.source_label).toBe('~/.hermes/auth.json');
+    expect(listJson.providers[0]?.status.logged_in).toBe(true);
+
+    const startRes = await app.request('/api/agent/providers/oauth/openai-codex/start', { method: 'POST' });
+    expect(startRes.status).toBe(200);
+    const startJson = (await startRes.json()) as { session_id: string; user_code: string };
+    expect(startJson.session_id).toBe('sess-oauth-1');
+    expect(startJson.user_code).toBe('ABCD-1234');
+
+    const pollRes = await app.request('/api/agent/providers/oauth/openai-codex/poll/sess-oauth-1');
+    expect(pollRes.status).toBe(200);
+    const pollJson = (await pollRes.json()) as { status: string; model: string };
+    expect(pollJson.status).toBe('approved');
+    expect(pollJson.model).toBe('gpt-5.4');
+
+    const cancelRes = await app.request('/api/agent/providers/oauth/sessions/sess-oauth-1', { method: 'DELETE' });
+    expect(cancelRes.status).toBe(200);
+    expect(calls[calls.length - 1]?.path).toBe('/api/providers/oauth/sessions/sess-oauth-1');
+
+    const discRes = await app.request('/api/agent/providers/oauth/openai-codex', { method: 'DELETE' });
+    expect(discRes.status).toBe(200);
+    expect(calls[calls.length - 1]?.path).toBe('/api/providers/oauth/openai-codex');
+
+    db.close();
+  });
+});
