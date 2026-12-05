@@ -158,9 +158,10 @@ export function AgentMorphView({
   const [confirmDeleteSid, setConfirmDeleteSid] = useState<string | null>(null);
   const [deletingSid, setDeletingSid] = useState<string | null>(null);
 
-  // Composer controls, slash & @path completions, queue, rewind, manage modal
+  // Composer controls, slash & @path completions, queue, rewind
   const [modelSnapshot, setModelSnapshot] = useState<AgentModelSnapshot | null>(null);
   const [activeModel, setActiveModel] = useState('');
+  const [activeProvider, setActiveProvider] = useState('');
   const [activeReasoning, setActiveReasoning] = useState<ReasoningEffort>('medium');
   const [yoloEnabled, setYoloEnabled] = useState(false);
   const [contextUsage, setContextUsage] = useState<SessionContextUsage>({
@@ -200,7 +201,7 @@ export function AgentMorphView({
   const savedScrollTopRef = useRef<number>(0);
   const wasActiveTabRef = useRef<boolean>(isActiveTab);
   const composerPopoverOpenRef = useRef(false);
-  const pendingPrefsRef = useRef<{ model?: string; reasoning?: ReasoningEffort; yolo?: boolean; cwd?: string }>({});
+  const pendingPrefsRef = useRef<{ model?: string; provider?: string; reasoning?: ReasoningEffort; yolo?: boolean; cwd?: string }>({});
   const sourceFilterRef = useRef<SessionSourceFilter>(sourceFilter);
   const sessionFilterRef = useRef<string>(sessionFilter);
   const showArchivedRef = useRef<boolean>(showArchived);
@@ -257,10 +258,14 @@ export function AgentMorphView({
       setModelSnapshot(snap);
       effectiveMaxRef.current = snap.effectiveContextLength || 272_000;
       if (!activeSidRef.current) {
-        if (!pendingPrefsRef.current.model) setActiveModel(snap.activeModel);
+        if (!pendingPrefsRef.current.model) {
+          setActiveModel(snap.activeModel);
+          setActiveProvider(snap.activeProvider);
+        }
         if (!pendingPrefsRef.current.reasoning) setActiveReasoning(snap.reasoningEffort);
       } else {
         setActiveModel((prev) => prev || snap.activeModel);
+        setActiveProvider((prev) => prev || snap.activeProvider);
       }
       setContextUsage((prev) => ({
         ...prev,
@@ -315,6 +320,7 @@ export function AgentMorphView({
   }, [pendingInsertText, onConsumePendingInsert]);
 
   // Preserve exact message scroll position across CSS keep-alive tab switches
+  // Also refresh model/provider catalog when returning from Settings so newly added providers appear immediately
   useLayoutEffect(() => {
     const wasActive = wasActiveTabRef.current;
     wasActiveTabRef.current = isActiveTab;
@@ -323,8 +329,9 @@ export function AgentMorphView({
       if (el) {
         el.scrollTop = stickToBottomRef.current ? el.scrollHeight : savedScrollTopRef.current;
       }
+      void loadModelConfig();
     }
-  }, [isActiveTab]);
+  }, [isActiveTab, loadModelConfig]);
 
   const requestBackToDesk = useCallback(() => {
     if (input.trim().length > 0 || attachments.length > 0 || isGenerating) {
@@ -604,6 +611,7 @@ export function AgentMorphView({
 
           if (evType === 'session.info') {
             if (typeof payload.model === 'string' && payload.model) setActiveModel(payload.model);
+            if (typeof payload.provider === 'string' && payload.provider) setActiveProvider(payload.provider);
             if (typeof payload.yolo === 'boolean') setYoloEnabled(payload.yolo);
             if (typeof payload.cwd === 'string' && payload.cwd) {
               setCurrentCwd(payload.cwd);
@@ -893,6 +901,9 @@ export function AgentMorphView({
       if (typeof info.model === 'string' && info.model && !pendingPrefsRef.current.model) {
         setActiveModel(info.model);
       }
+      if (typeof info.provider === 'string' && info.provider && !pendingPrefsRef.current.provider) {
+        setActiveProvider(info.provider);
+      }
       if (typeof info.yolo === 'boolean' && pendingPrefsRef.current.yolo === undefined) {
         setYoloEnabled(info.yolo);
       }
@@ -906,12 +917,26 @@ export function AgentMorphView({
     }
   }, []);
 
+  const formatModelSwitchValue = (model: string, provider?: string): string => {
+    const cleanModel = model.trim();
+    const cleanProvider = (provider || '').trim();
+    if (!cleanProvider || cleanModel.includes('--provider')) return cleanModel;
+    return `${cleanModel} --provider ${cleanProvider}`;
+  };
+
   const applyPendingPrefs = useCallback(
     async (rtSid: string) => {
       const prefs = pendingPrefsRef.current;
       pendingPrefsRef.current = {};
       if (prefs.model) {
-        await sendRpc('config.set', { key: 'model', value: prefs.model, session_id: rtSid, scope: 'session' }).catch(() => {});
+        const val = formatModelSwitchValue(prefs.model, prefs.provider);
+        await sendRpc('config.set', {
+          key: 'model',
+          value: val,
+          session_id: rtSid,
+          scope: 'session',
+          confirm_expensive_model: true,
+        }).catch(() => {});
       }
       if (prefs.reasoning) {
         await sendRpc('config.set', { key: 'reasoning', value: prefs.reasoning, session_id: rtSid, scope: 'session' }).catch(() => {});
@@ -951,7 +976,14 @@ export function AgentMorphView({
         return rtSid;
       }
 
-      const created = (await sendRpc('session.create', { source: 'desktop' })) as Record<string, unknown>;
+      const prefs = pendingPrefsRef.current;
+      const createParams: Record<string, unknown> = { source: 'desktop' };
+      if (prefs.model) createParams.model = prefs.model;
+      if (prefs.provider) createParams.provider = prefs.provider;
+      if (prefs.reasoning) createParams.reasoning_effort = prefs.reasoning;
+      if (prefs.cwd) createParams.cwd = prefs.cwd;
+
+      const created = (await sendRpc('session.create', createParams)) as Record<string, unknown>;
       const rtSid = String(created?.session_id || created?.id || '');
       if (!rtSid) throw new Error('未能创建会话 ID');
       const storedSid = String(created?.stored_session_id || rtSid);
@@ -959,6 +991,8 @@ export function AgentMorphView({
       activeSidRef.current = storedSid;
       setActiveSessionId(storedSid);
       setActiveTitle(seedTitle.slice(0, 26));
+      // Clear prefs already passed to session.create so applyPendingPrefs only runs remaining ones (e.g. yolo)
+      pendingPrefsRef.current = prefs.yolo !== undefined ? { yolo: prefs.yolo } : {};
       hydrateFromSessionResponse(created);
       await applyPendingPrefs(rtSid);
       return rtSid;
@@ -1000,6 +1034,7 @@ export function AgentMorphView({
     runtimeSidRef.current = null;
     setActiveTitle(s.title || s.preview?.slice(0, 28) || '历史对话');
     if (s.model) setActiveModel(s.model);
+    if (modelSnapshot?.activeProvider) setActiveProvider(modelSnapshot.activeProvider);
     setYoloEnabled(false);
     setCompressionCount(0);
     setRewindTarget(null);
@@ -1095,6 +1130,7 @@ export function AgentMorphView({
     }
     if (modelSnapshot) {
       setActiveModel(modelSnapshot.activeModel);
+      setActiveProvider(modelSnapshot.activeProvider);
       setActiveReasoning(modelSnapshot.reasoningEffort);
       setContextUsage({
         usedTokens: 0,
@@ -1215,17 +1251,38 @@ export function AgentMorphView({
     }
   };
 
-  const handleSelectSessionModel = async (model: string) => {
-    setActiveModel(model);
+  const handleSelectSessionModel = async (model: string, provider?: string) => {
+    const cleanModel = model.trim();
+    const cleanProvider = (provider || '').trim();
+    if (!cleanModel) return;
+    setActiveModel(cleanModel);
+    if (cleanProvider) setActiveProvider(cleanProvider);
+
     if (!activeSidRef.current) {
-      pendingPrefsRef.current.model = model;
-      onToast(`新会话将使用模型：${model}`);
+      pendingPrefsRef.current.model = cleanModel;
+      pendingPrefsRef.current.provider = cleanProvider || undefined;
+      onToast(`新会话将使用：${cleanModel}${cleanProvider ? ` (${cleanProvider})` : ''}`);
       return;
     }
     try {
       const rtSid = await ensureActiveSession();
-      await sendRpc('config.set', { key: 'model', value: model, session_id: rtSid, scope: 'session' });
-      onToast(`当前会话已切换至 ${model}`);
+      const val = formatModelSwitchValue(cleanModel, cleanProvider);
+      const res = (await sendRpc('config.set', {
+        key: 'model',
+        value: val,
+        session_id: rtSid,
+        scope: 'session',
+        confirm_expensive_model: true,
+      })) as Record<string, unknown> | null;
+      const resolvedModel = typeof res?.value === 'string' && res.value.trim() ? res.value.trim() : cleanModel;
+      if (resolvedModel !== cleanModel) setActiveModel(resolvedModel);
+      const warn = typeof res?.warning === 'string' && res.warning.trim() ? res.warning.trim() : '';
+      void refreshSessionUsage(rtSid);
+      onToast(
+        warn
+          ? `已切换至 ${resolvedModel}（${warn}）`
+          : `当前会话已切换至 ${resolvedModel}${cleanProvider ? ` (${cleanProvider})` : ''}`
+      );
     } catch (err) {
       onToast(`切换模型失败：${err instanceof Error ? err.message : '请稍后重试'}`);
     }
@@ -1976,7 +2033,9 @@ export function AgentMorphView({
             activeSessionId={activeSessionId}
             modelSnapshot={modelSnapshot}
             activeModel={activeModel}
+            activeProvider={activeProvider}
             activeReasoning={activeReasoning}
+            onRefreshModels={() => void loadModelConfig()}
             yoloEnabled={yoloEnabled}
             contextUsage={contextUsage}
             attachments={attachments}

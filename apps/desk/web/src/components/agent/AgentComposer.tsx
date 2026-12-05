@@ -107,7 +107,9 @@ interface AgentComposerProps {
   activeSessionId: string | null;
   modelSnapshot: AgentModelSnapshot | null;
   activeModel: string;
+  activeProvider?: string;
   activeReasoning: ReasoningEffort;
+  onRefreshModels?: () => void;
   yoloEnabled: boolean;
   contextUsage: SessionContextUsage;
   attachments: PendingAttachment[];
@@ -147,7 +149,9 @@ export function AgentComposer({
   activeSessionId,
   modelSnapshot,
   activeModel,
+  activeProvider: activeProviderProp,
   activeReasoning,
+  onRefreshModels,
   yoloEnabled,
   contextUsage,
   attachments,
@@ -178,6 +182,8 @@ export function AgentComposer({
 }: AgentComposerProps) {
   const [openPopover, setOpenPopover] = useState<'none' | 'model' | 'approval' | 'context'>('none');
   const [customModelDraft, setCustomModelDraft] = useState('');
+  const [customProviderDraft, setCustomProviderDraft] = useState('');
+  const [modelSearch, setModelSearch] = useState('');
   const [confirmGlobalDefault, setConfirmGlobalDefault] = useState(false);
   const [savingGlobal, setSavingGlobal] = useState(false);
 
@@ -435,6 +441,9 @@ export function AgentComposer({
       const next = prev === target ? 'none' : target;
       if (next === 'context') {
         void onRefreshContextBreakdown();
+      } else if (next === 'model') {
+        setModelSearch('');
+        onRefreshModels?.();
       }
       return next;
     });
@@ -449,7 +458,46 @@ export function AgentComposer({
 
   const activeReasoningShort = REASONING_LEVELS.find((r) => r.value === activeReasoning)?.short || '中';
   const activeProvider =
-    modelSnapshot?.options.find((o) => o.id === activeModel)?.provider || modelSnapshot?.activeProvider || 'custom';
+    activeProviderProp ||
+    modelSnapshot?.options.find((o) => o.id === activeModel)?.provider ||
+    modelSnapshot?.activeProvider ||
+    'custom';
+
+  const groupedModelOptions = useMemo(() => {
+    const raw = modelSnapshot?.options.length
+      ? modelSnapshot.options
+      : [{ id: activeModel || 'default', provider: activeProvider }];
+    const needle = modelSearch.trim().toLowerCase();
+    const filtered = needle
+      ? raw.filter((o) => `${o.id} ${o.provider} ${o.label || ''}`.toLowerCase().includes(needle))
+      : raw;
+
+    const groups: Array<{ provider: string; label: string; items: typeof raw }> = [];
+    const byProv = new Map<string, { provider: string; label: string; items: typeof raw }>();
+    for (const opt of filtered) {
+      let g = byProv.get(opt.provider);
+      if (!g) {
+        g = { provider: opt.provider, label: opt.label || opt.provider, items: [] };
+        byProv.set(opt.provider, g);
+        groups.push(g);
+      }
+      g.items.push(opt);
+    }
+    return groups;
+  }, [modelSnapshot, activeModel, activeProvider, modelSearch]);
+
+  const availableProviders = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const opt of modelSnapshot?.options || []) {
+      if (!map.has(opt.provider)) {
+        map.set(opt.provider, opt.label || opt.provider);
+      }
+    }
+    if (activeProvider && !map.has(activeProvider)) {
+      map.set(activeProvider, activeProvider);
+    }
+    return [...map.entries()].map(([provider, label]) => ({ provider, label }));
+  }, [modelSnapshot, activeProvider]);
   const canSend = wsState === 'ready' && (trimmedInput.length > 0 || attachments.length > 0);
   const canSteer = isGenerating && trimmedInput.length > 0 && !isSideCommand && wsState === 'ready';
 
@@ -576,36 +624,73 @@ export function AgentComposer({
 
       {/* Upward Popover 1: Model + Reasoning Effort */}
       {openPopover === 'model' && (
-        <div className="agent-popover left-0 w-full sm:w-96 p-3 space-y-3" role="dialog" aria-label="模型与思考强度设置">
+        <div className="agent-popover left-0 w-full sm:w-[420px] p-3 space-y-3" role="dialog" aria-label="模型与思考强度设置">
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs f-mono" style={{ color: 'var(--ink-muted)' }}>
+            <div className="flex items-center justify-between gap-2 text-xs f-mono" style={{ color: 'var(--ink-muted)' }}>
               <span>模型（默认仅当前会话）</span>
-              <span>{activeProvider}</span>
+              <span className="truncate max-w-[160px]" title={activeProvider}>
+                {availableProviders.find((p) => p.provider === activeProvider)?.label || activeProvider}
+              </span>
             </div>
-            <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5">
-              {(modelSnapshot?.options.length ? modelSnapshot.options : [{ id: activeModel || 'default', provider: activeProvider }]).map(
-                (opt) => {
-                  const selected = opt.id === activeModel;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => void onSelectSessionModel(opt.id, opt.provider)}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left border cursor-pointer f-mono text-xs transition-colors"
-                      style={{
-                        borderColor: selected ? 'var(--signal)' : 'var(--rule)',
-                        background: selected ? 'var(--signal-tint)' : 'var(--paper)',
-                        color: selected ? 'var(--signal)' : 'var(--ink)',
-                      }}
-                    >
-                      <span className="truncate font-bold">{opt.id}</span>
-                      <span className="flex items-center gap-1.5 shrink-0">
-                        {opt.label && <span style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{opt.label}</span>}
-                        {selected && <CheckIcon size={12} />}
-                      </span>
-                    </button>
-                  );
-                }
+            {(modelSnapshot?.options.length || 0) > 6 && (
+              <input
+                type="search"
+                value={modelSearch}
+                onChange={(e) => setModelSearch(e.target.value)}
+                placeholder="筛选模型或厂商（如 deepseek / gpt）..."
+                className="pub-input f-mono text-xs w-full"
+                style={{ padding: '4px 8px' }}
+              />
+            )}
+            <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
+              {groupedModelOptions.length === 0 ? (
+                <div className="py-3 text-center f-mono text-xs" style={{ color: 'var(--ink-muted)' }}>
+                  无匹配模型，可在下方直接指定厂商与模型名
+                </div>
+              ) : (
+                groupedModelOptions.map((grp) => (
+                  <div key={grp.provider} className="space-y-1">
+                    {groupedModelOptions.length > 1 && (
+                      <div
+                        className="flex items-center justify-between px-1 f-mono text-[10px] uppercase tracking-wider"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        <span>{grp.label}</span>
+                        <span>{grp.provider}</span>
+                      </div>
+                    )}
+                    {grp.items.map((opt) => {
+                      const providerMatches =
+                        opt.provider === activeProvider ||
+                        (activeProvider === 'custom' && opt.provider.startsWith('custom:'));
+                      const selected = opt.id === activeModel && providerMatches;
+                      return (
+                        <button
+                          key={`${opt.provider}:${opt.id}`}
+                          type="button"
+                          onClick={() => {
+                            void onSelectSessionModel(opt.id, opt.provider);
+                            setOpenPopover('none');
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left border cursor-pointer f-mono text-xs transition-colors"
+                          style={{
+                            borderColor: selected ? 'var(--signal)' : 'var(--rule)',
+                            background: selected ? 'var(--signal-tint)' : 'var(--paper)',
+                            color: selected ? 'var(--signal)' : 'var(--ink)',
+                          }}
+                        >
+                          <span className="truncate font-bold">{opt.id}</span>
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            {opt.label && groupedModelOptions.length <= 1 && (
+                              <span style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{opt.label}</span>
+                            )}
+                            {selected && <CheckIcon size={12} />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
               )}
             </div>
             <form
@@ -613,17 +698,34 @@ export function AgentComposer({
                 e.preventDefault();
                 const clean = customModelDraft.trim();
                 if (!clean) return;
+                const targetProv = customProviderDraft || activeProvider;
                 setCustomModelDraft('');
-                void onSelectSessionModel(clean, activeProvider);
+                void onSelectSessionModel(clean, targetProv);
+                setOpenPopover('none');
               }}
               className="flex items-center gap-1.5 pt-0.5"
             >
+              {availableProviders.length > 1 && (
+                <select
+                  aria-label="目标厂商"
+                  value={customProviderDraft || activeProvider}
+                  onChange={(e) => setCustomProviderDraft(e.target.value)}
+                  className="pub-input f-mono text-xs shrink-0"
+                  style={{ padding: '4px 6px', maxWidth: '124px' }}
+                >
+                  {availableProviders.map((p) => (
+                    <option key={p.provider} value={p.provider}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="text"
                 value={customModelDraft}
                 onChange={(e) => setCustomModelDraft(e.target.value)}
-                placeholder="输入其他模型名..."
-                className="pub-input f-mono text-xs flex-1"
+                placeholder="手动输入模型名（如 deepseek-chat）..."
+                className="pub-input f-mono text-xs flex-1 min-w-0"
                 style={{ padding: '4px 8px' }}
               />
               <button

@@ -137,7 +137,7 @@ export function sanitizeAgentModelSnapshot(
   const agentCfg = (cfg.agent && typeof cfg.agent === 'object' ? cfg.agent : {}) as Record<string, unknown>;
 
   const activeModel = String(info.model || opts.model || (typeof cfg.model === 'string' ? cfg.model : '') || '');
-  const activeProvider = String(info.provider || opts.provider || 'custom');
+  const rawActiveProvider = String(info.provider || opts.provider || 'custom');
   const autoContextLength = Number(info.auto_context_length) || 0;
   const configContextLength = Number(info.config_context_length ?? cfg.model_context_length) || 0;
   const effectiveContextLength = Number(info.effective_context_length) || configContextLength || autoContextLength || 0;
@@ -152,13 +152,63 @@ export function sanitizeAgentModelSnapshot(
   const options: SanitizedModelOption[] = [];
   const pushOption = (id: string, provider: string, label?: string) => {
     const cleanId = id.trim();
-    if (!cleanId || seen.has(cleanId)) return;
-    seen.add(cleanId);
-    options.push({ id: cleanId, provider: provider.trim() || 'custom', ...(label ? { label } : {}) });
+    const cleanProvider = provider.trim() || 'custom';
+    const key = `${cleanProvider}:${cleanId}`;
+    if (!cleanId || seen.has(key)) return;
+    seen.add(key);
+    options.push({ id: cleanId, provider: cleanProvider, ...(label ? { label } : {}) });
   };
 
-  if (activeModel) {
-    pushOption(activeModel, activeProvider);
+  // Extract configured / authenticated providers from Hermes /api/model/options
+  // Hermes 0.23.x uses { slug, name, is_current, authenticated, models[] } (never expose api_url/api_key)
+  const rawProvidersList = Array.isArray(opts.providers)
+    ? opts.providers.filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+    : [];
+
+  // Resolve exact custom provider slug (e.g. "custom:cpa-codex") when info.provider is generic "custom"
+  const currentOptProvider = rawProvidersList.find((p) => p.is_current === true);
+  const currentOptSlug = currentOptProvider ? String(currentOptProvider.slug || currentOptProvider.id || '') : '';
+  const activeProvider =
+    rawActiveProvider === 'custom' && currentOptSlug
+      ? currentOptSlug
+      : rawActiveProvider;
+
+  // Put current provider first, then all other authenticated/configured built-in & custom providers
+  const sortedProviders = [...rawProvidersList].sort((a, b) => {
+    const aCur = a.is_current === true ? 0 : 1;
+    const bCur = b.is_current === true ? 0 : 1;
+    return aCur - bCur;
+  });
+
+  const coveredProviderSlugs = new Set<string>();
+  for (const pObj of sortedProviders) {
+    const pid = String(pObj.slug || pObj.id || 'custom').trim();
+    if (!pid) continue;
+    const isIncluded =
+      pObj.authenticated === true ||
+      pObj.configured === true ||
+      pObj.is_current === true ||
+      pid === activeProvider ||
+      pid === rawActiveProvider;
+    if (!isIncluded) continue;
+
+    coveredProviderSlugs.add(pid);
+    const pLabel = typeof pObj.name === 'string' && pObj.name.trim() ? pObj.name.trim() : undefined;
+    const models = Array.isArray(pObj.models) ? pObj.models : [];
+
+    // If this is the active provider and activeModel belongs here, list activeModel first
+    if (activeModel && (pid === activeProvider || pObj.is_current === true)) {
+      pushOption(activeModel, pid, pLabel);
+    }
+    for (const m of models) {
+      if (typeof m === 'string') {
+        pushOption(m, pid, pLabel);
+      } else if (m && typeof m === 'object') {
+        const mObj = m as Record<string, unknown>;
+        const mid = String(mObj.id || mObj.name || '');
+        if (mid) pushOption(mid, pid, pLabel);
+      }
+    }
   }
 
   // Extract configured custom endpoints (without ever exposing api_key or base_url)
@@ -171,40 +221,35 @@ export function sanitizeAgentModelSnapshot(
   for (const ep of endpointsList) {
     if (!ep || typeof ep !== 'object') continue;
     const epObj = ep as Record<string, unknown>;
+    const rawEpId = typeof epObj.id === 'string' ? epObj.id.trim() : '';
+    const customSlug = rawEpId ? (rawEpId.startsWith('custom:') ? rawEpId : `custom:${rawEpId}`) : '';
+    if (customSlug && coveredProviderSlugs.has(customSlug)) continue;
+
+    const epProvider = rawProvidersList.length > 0 && customSlug ? customSlug : 'custom';
     const epLabel = typeof epObj.name === 'string' ? epObj.name : undefined;
     if (typeof epObj.model === 'string' && epObj.model.trim()) {
-      pushOption(epObj.model, 'custom', epLabel);
+      pushOption(epObj.model, epProvider, epLabel);
     }
     if (Array.isArray(epObj.models)) {
       for (const m of epObj.models) {
         if (typeof m === 'string') {
-          pushOption(m, 'custom', epLabel);
+          pushOption(m, epProvider, epLabel);
         } else if (m && typeof m === 'object') {
           const mObj = m as Record<string, unknown>;
           const mid = String(mObj.id || mObj.name || '');
-          if (mid) pushOption(mid, 'custom', epLabel);
+          if (mid) pushOption(mid, epProvider, epLabel);
         }
       }
     }
   }
 
-  // Extract configured built-in providers from /api/model/options
-  const providersList = Array.isArray(opts.providers) ? opts.providers : [];
-  for (const p of providersList) {
-    if (!p || typeof p !== 'object') continue;
-    const pObj = p as Record<string, unknown>;
-    if (!pObj.configured && pObj.id !== activeProvider) continue;
-    const pid = String(pObj.id || 'custom');
-    const models = Array.isArray(pObj.models) ? pObj.models : [];
-    for (const m of models) {
-      if (typeof m === 'string') {
-        pushOption(m, pid);
-      } else if (m && typeof m === 'object') {
-        const mObj = m as Record<string, unknown>;
-        const mid = String(mObj.id || mObj.name || '');
-        if (mid) pushOption(mid, pid);
-      }
-    }
+  // Guarantee activeModel is always present at top if not already covered under activeProvider
+  if (activeModel && !seen.has(`${activeProvider}:${activeModel}`)) {
+    const activeLabel =
+      currentOptProvider && typeof currentOptProvider.name === 'string' && currentOptProvider.name.trim()
+        ? currentOptProvider.name.trim()
+        : undefined;
+    options.unshift({ id: activeModel, provider: activeProvider, ...(activeLabel ? { label: activeLabel } : {}) });
   }
 
   return {

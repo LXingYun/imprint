@@ -299,4 +299,99 @@ describe('Allowlisted Hermes Agent Proxy Routes', () => {
     expect((await okMedia.json()).data_url).toContain('data:image/png');
     db.close();
   });
+
+  it('includes authenticated built-in providers (slug/authenticated/is_current) in /api/agent/model and dedupes per provider', async () => {
+    const { app, db } = makeAgentTestApp({ ip: '10.0.0.5' }, async (_cfg, path) => {
+      if (path === '/api/model/info') {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ model: 'gpt-5.4', provider: 'custom', effective_context_length: 272000 }),
+        };
+      }
+      if (path === '/api/model/options') {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            model: 'gpt-5.4',
+            provider: 'custom',
+            providers: [
+              {
+                slug: 'openai-api',
+                name: 'OpenAI API',
+                is_current: false,
+                authenticated: true,
+                models: ['gpt-5.4', 'gpt-4.1'],
+              },
+              {
+                slug: 'deepseek',
+                name: 'DeepSeek',
+                is_current: false,
+                authenticated: true,
+                models: ['deepseek-flash', 'deepseek-v4-pro'],
+              },
+              {
+                slug: 'anthropic',
+                name: 'Anthropic',
+                is_current: false,
+                authenticated: false,
+                models: ['claude-sonnet'],
+              },
+              {
+                slug: 'custom:my-gw',
+                name: 'MyGW',
+                is_current: true,
+                authenticated: true,
+                api_url: 'https://private-gw.example.invalid/v1',
+                models: ['gpt-5.4', 'gpt-5.4-mini'],
+              },
+            ],
+          }),
+        };
+      }
+      if (path === '/api/providers/custom-endpoints') {
+        return {
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            endpoints: [
+              { id: 'my-gw', name: 'MyGW', model: 'gpt-5.4', models: ['gpt-5.4', 'gpt-5.4-mini'], api_key: 'sk-secret' },
+            ],
+          }),
+        };
+      }
+      if (path === '/api/config') {
+        return { status: 200, contentType: 'application/json', body: JSON.stringify({}) };
+      }
+      return { status: 404, body: '{}', contentType: 'application/json' };
+    });
+
+    const res = await app.request('/api/agent/model');
+    expect(res.status).toBe(200);
+    const rawText = await res.text();
+    expect(rawText).not.toContain('private-gw.example.invalid');
+    expect(rawText).not.toContain('sk-secret');
+
+    const json = JSON.parse(rawText) as {
+      activeModel: string;
+      activeProvider: string;
+      options: Array<{ id: string; provider: string; label?: string }>;
+    };
+    expect(json.activeProvider).toBe('custom:my-gw');
+    // Unauthenticated anthropic excluded; DeepSeek, OpenAI API, and custom:my-gw all included
+    expect(json.options.some((o) => o.provider === 'anthropic')).toBe(false);
+    expect(json.options.filter((o) => o.provider === 'deepseek')).toEqual([
+      { id: 'deepseek-flash', provider: 'deepseek', label: 'DeepSeek' },
+      { id: 'deepseek-v4-pro', provider: 'deepseek', label: 'DeepSeek' },
+    ]);
+    // Same model ID under two different providers both preserved
+    expect(json.options.filter((o) => o.id === 'gpt-5.4').map((o) => o.provider)).toEqual([
+      'custom:my-gw',
+      'openai-api',
+    ]);
+    // Active current provider appears first
+    expect(json.options[0]).toEqual({ id: 'gpt-5.4', provider: 'custom:my-gw', label: 'MyGW' });
+    db.close();
+  });
 });
